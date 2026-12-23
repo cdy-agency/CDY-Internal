@@ -40,6 +40,30 @@ record. Opening balances come from three places:
 
 All of them are posted against *Opening balances (pre-system equity)*.
 
+## Pre-migration cutoff
+
+The ledger follows the same setting as the Finance and CEO dashboards
+(`exclude_old_data_enabled` / `exclude_old_data_cutoff`, toggled on the CEO
+dashboard). When it is on:
+- Entries dated before the cutoff are replaced by one
+  `CUTOFF_CARRY_FORWARD` entry dated just before it.
+- That entry carries forward what was still open at that moment: receivables,
+  payables, loans, VAT, staff advances, reserves, fixed assets and
+  accumulated depreciation.
+- Operating cash (cash, bank, mobile money) is not carried forward. Enter the
+  real balances on the day before the cutoff as company-account opening
+  balances.
+- Pre-cutoff revenue and expenses are not reported; their net effect sits in
+  *Opening balances (pre-system equity)*.
+- Company-account opening balances and manual journals are always kept as
+  entered.
+- Changing the toggle or the date triggers a re-sync (reversals plus new
+  postings).
+
+An invoice marked PAID with a paid date, but without enough payment records,
+is settled on its paid date (`INVOICE_SETTLEMENT`), so its amount never stays
+in receivables.
+
 ## Key rules
 
 | Topic | Treatment |

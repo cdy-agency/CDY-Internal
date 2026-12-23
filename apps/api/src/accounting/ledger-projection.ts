@@ -73,6 +73,12 @@ type Num = number | { toString(): string };
 
 export interface ProjectionInput {
   now: Date;
+  /**
+   * Pre-migration data cutoff (FinanceSetting exclude_old_data_*). When set,
+   * activity dated before it is collapsed into one carried-forward opening
+   * entry; see applyCutoff().
+   */
+  cutoff?: Date | null;
   companyAccountIds: Set<string>;
   invoices: Array<{
     id: string;
@@ -901,7 +907,74 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     }
   }
 
-  return out;
+  return input.cutoff ? applyCutoff(out, input.cutoff) : out;
+}
+
+/** Source types never collapsed by the cutoff: they ARE opening figures / explicit adjustments. */
+const CUTOFF_KEEP_SOURCE_TYPES = new Set(['OPENING_BALANCE', 'MANUAL_JOURNAL']);
+
+/** Operating cash accounts: their pre-cutoff history is replaced by the real
+ *  balances finance enters as company-account opening balances. */
+const isOperatingCashCode = (code: string) =>
+  code === ACC.CASH_ON_HAND || code === ACC.BANK_UNASSIGNED || code.startsWith('BANK:');
+/** Revenue (4xxx) and expense (5xxx) accounts: pre-cutoff results go to opening equity. */
+const isProfitAndLossCode = (code: string) => /^[45]\d{3}$/.test(code);
+
+/**
+ * Respect the pre-migration cutoff (the same setting that filters the Finance
+ * and CEO dashboards). Every entry dated before the cutoff is removed and
+ * replaced by ONE carried-forward entry dated just before the cutoff, which
+ * keeps what was still open at that moment:
+ *  - receivables, payables, loans, VAT, staff advances, reserves, fixed assets
+ *    and accumulated depreciation are carried forward at their net balance,
+ *    so a payment after the cutoff against an older invoice clears it;
+ *  - operating cash (cash on hand / bank / mobile money) is NOT carried: the
+ *    real balances on the cutoff date are entered as company-account opening
+ *    balances;
+ *  - pre-cutoff revenue and expenses are not reported; the difference is
+ *    absorbed by Opening balances (pre-system equity).
+ * Company-account opening balances and manual journals are kept as entered.
+ */
+export function applyCutoff(entries: DesiredEntry[], cutoff: Date): DesiredEntry[] {
+  const kept: DesiredEntry[] = [];
+  const carried = new Map<string, number>();
+  for (const e of entries) {
+    if (e.date >= cutoff || CUTOFF_KEEP_SOURCE_TYPES.has(e.sourceType)) {
+      kept.push(e);
+      continue;
+    }
+    for (const l of e.lines) {
+      if (isOperatingCashCode(l.accountCode) || isProfitAndLossCode(l.accountCode)) continue;
+      carried.set(l.accountCode, (carried.get(l.accountCode) ?? 0) + l.debit - l.credit);
+    }
+  }
+  const lines: DesiredLine[] = [];
+  let net = 0;
+  for (const [code, bal] of [...carried.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const v = r2(bal);
+    if (Math.abs(v) < 0.005) continue;
+    net += v;
+    lines.push(v > 0 ? dr(code, v) : cr(code, -v));
+  }
+  if (lines.length) {
+    const balancing = r2(net);
+    if (balancing > 0) lines.push(cr(ACC.OPENING_EQUITY, balancing, { memo: 'Pre-cutoff net position' }));
+    else if (balancing < 0) lines.push(dr(ACC.OPENING_EQUITY, -balancing, { memo: 'Pre-cutoff net position' }));
+    const normalised = normaliseLines(lines);
+    if (normalised.length && isBalanced(normalised)) {
+      const day = cutoff.toISOString().slice(0, 10);
+      kept.push({
+        sourceType: 'CUTOFF_CARRY_FORWARD',
+        sourceId: day,
+        sourceKey: 'CUTOFF_CARRY_FORWARD',
+        date: new Date(cutoff.getTime() - 1),
+        description: `Balances carried forward at the data cutoff (${day})`,
+        cashFlowClass: 'OPENING',
+        lines: normalised,
+      });
+    }
+  }
+  return kept;
 }
 
 /** Stable fingerprint: date + cash-flow class + sorted lines. */

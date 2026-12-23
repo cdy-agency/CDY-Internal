@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { JournalEntryKind, LedgerAccountType, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { EXCLUDE_OLD_DATA_CUTOFF_KEY, EXCLUDE_OLD_DATA_ENABLED_KEY } from '../settings/settings.service';
 import {
   SUBTYPE,
   SYSTEM_ACCOUNTS,
@@ -111,7 +112,8 @@ export class LedgerSyncService implements OnApplicationBootstrap {
         (SELECT concat(count(*), ':', max("updatedAt")) FROM "FixedAsset"),
         (SELECT concat(count(*), ':', max("updatedAt")) FROM "ManualJournal"),
         (SELECT concat(count(*), ':', max("updatedAt")) FROM "CompanyAccount"),
-        (SELECT concat(count(*), ':', max("updatedAt")) FROM "BalanceSheetEntry")
+        (SELECT concat(count(*), ':', max("updatedAt")) FROM "BalanceSheetEntry"),
+        (SELECT string_agg(concat(key, '=', value), ',' ORDER BY key) FROM "FinanceSetting" WHERE key IN ('exclude_old_data_enabled', 'exclude_old_data_cutoff'))
       ) AS sig
     `;
     return `${rows[0]?.sig ?? ''}|${monthKey(new Date())}`;
@@ -206,8 +208,27 @@ export class LedgerSyncService implements OnApplicationBootstrap {
     }
   }
 
+  /**
+   * Same pre-migration cutoff the Finance / CEO dashboards use
+   * (DataCutoffService): only applied when the toggle is on and a valid date
+   * is set.
+   */
+  private async loadCutoff(tx: Prisma.TransactionClient): Promise<Date | null> {
+    const rows = await tx.financeSetting.findMany({
+      where: { key: { in: [EXCLUDE_OLD_DATA_ENABLED_KEY, EXCLUDE_OLD_DATA_CUTOFF_KEY] } },
+      select: { key: true, value: true },
+    });
+    const get = (k: string) => rows.find((r) => r.key === k)?.value;
+    if (get(EXCLUDE_OLD_DATA_ENABLED_KEY) !== 'true') return null;
+    const raw = get(EXCLUDE_OLD_DATA_CUTOFF_KEY);
+    if (!raw) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
   /** Load every source record the projection needs. Soft-deleted rows are excluded. */
   private async loadSources(tx: Prisma.TransactionClient) {
+    const cutoff = await this.loadCutoff(tx);
     const [
       invoices,
       payments,
@@ -412,6 +433,7 @@ export class LedgerSyncService implements OnApplicationBootstrap {
 
     return {
       now: new Date(),
+      cutoff,
       // Includes soft-deleted company accounts: money already recorded
       // against them must not jump to the "unassigned" account.
       companyAccountIds: new Set(companyAccounts.map((c) => c.id)),

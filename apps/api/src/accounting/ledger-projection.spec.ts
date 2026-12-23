@@ -294,6 +294,56 @@ describe('projectLedger', () => {
   });
 });
 
+describe('pre-migration cutoff', () => {
+  const inv = (id: string, total: number, date: string, status = 'SENT', paidAt: Date | null = null) => ({
+    id, invoiceNumber: id, clientId: 'c1', status, serviceType: 'retainer', incomeCategory: null,
+    subtotal: total, taxAmount: 0, total, sentAt: d(date), createdAt: d(date), writtenOffAt: null,
+    updatedAt: d(date), paidAt,
+  });
+
+  it('carries open balances forward, drops old cash and P&L, keeps post-cutoff activity', () => {
+    const input = emptyInput(d('2026-12-01'));
+    input.cutoff = new Date('2026-06-22T00:00:00.000Z');
+    // Old invoice, paid before the cutoff (no payment record) → fully gone.
+    input.invoices.push(inv('OLD-PAID', 500000, '2026-01-10', 'PAID', d('2026-02-01')));
+    // Old invoice still open at the cutoff, paid in July → AR carried then cleared.
+    input.invoices.push(inv('OLD-OPEN', 200000, '2026-05-10'));
+    input.payments.push({ id: 'p1', invoiceId: 'OLD-OPEN', amount: 200000, method: 'BANK_TRANSFER' as never, accountId: 'bank1', paidAt: d('2026-07-05') });
+    // Old loan still owed, old expense, old reserve deposit.
+    input.directIncome.push({ id: 'loan', description: 'loan', clientId: null, amount: 1000000, vatAmount: 0, paymentMethod: 'BANK_TRANSFER' as never, accountId: 'bank1', category: null, incomeCategory: 'LOAN' as never, isInternalTransfer: false, date: d('2026-03-01') });
+    input.expenses.push({ ...baseExpense, id: 'old-exp', amount: 80000, accountId: 'bank1', date: d('2026-04-01') });
+    input.reserveTransactions.push({ id: 'r1', reserveAccountId: 'rsv', reserveName: 'Tax', type: 'DEPOSIT', amount: 300000, companyAccountId: 'bank1', transactionDate: d('2026-05-01'), description: 'x' });
+    // Real bank balance entered at the cutoff, plus new activity after it.
+    input.companyAccounts.push({ id: 'bank1', name: 'BK', openingBalance: 900000, openingBalanceDate: d('2026-06-21'), createdAt: d('2026-01-01') });
+    input.invoices.push(inv('NEW', 400000, '2026-07-01'));
+    input.expenses.push({ ...baseExpense, id: 'new-exp', amount: 50000, accountId: 'bank1', date: d('2026-07-10') });
+
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    // Nothing dated before the cutoff except the opening balance and the carry-forward.
+    const early = entries.filter((e) => e.date < input.cutoff!);
+    expect(early.map((e) => e.sourceType).sort()).toEqual(['CUTOFF_CARRY_FORWARD', 'OPENING_BALANCE']);
+    expect(bal(ACC.AR)).toBe(400000); // OLD-OPEN cleared in July, NEW still open
+    expect(bal(ACC.LOANS)).toBe(-1000000); // loan still owed
+    expect(bal('RSV:rsv')).toBe(300000); // reserve carried
+    expect(bal('BANK:bank1')).toBe(900000 + 200000 - 50000); // real opening + post-cutoff only
+    expect(revenue(entries)).toBe(400000); // only post-cutoff revenue
+    expect(expenseTotal(entries)).toBe(50000);
+    // Whole ledger still balances.
+    const total = entries.flatMap((e) => e.lines).reduce((s, l) => s + l.debit - l.credit, 0);
+    expect(Math.abs(total)).toBeLessThan(0.005);
+  });
+
+  it('changes nothing when the cutoff is off', () => {
+    const input = emptyInput();
+    input.invoices.push(inv('A', 100000, '2026-01-10'));
+    const off = projectLedger(input);
+    input.cutoff = new Date('2025-01-01T00:00:00.000Z');
+    expect(projectLedger(input)).toEqual(off);
+  });
+});
+
 describe('depreciationSchedule', () => {
   it('stops at salvage value for declining balance', () => {
     const rows = depreciationSchedule(
