@@ -1,4 +1,5 @@
-import { IsString, IsNotEmpty, IsOptional, IsEnum } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsString, IsNotEmpty, IsOptional, IsEnum, IsNumber, IsDateString } from 'class-validator';
 import { CompanyAccountType } from '@prisma/client';
 
 export class CreateCompanyAccountDto {
@@ -20,4 +21,14 @@ export class CreateCompanyAccountDto {
   @IsOptional()
   @IsString()
   currency?: string;
+
+  /** Balance on openingBalanceDate, before any transaction recorded in the system. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  openingBalance?: number;
+
+  @IsOptional()
+  @IsDateString()
+  openingBalanceDate?: string;
 }

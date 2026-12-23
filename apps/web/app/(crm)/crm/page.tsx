@@ -12,6 +12,7 @@ import {
   useSetTarget,
   currentMonthParam,
 } from '@/hooks/useCrm';
+import type { CrmSummaryWithMonthlyPipeline } from '@/hooks/useCrmPipelineReport';
 import { usePermissions } from '@/context/PermissionContext';
 import { formatCurrency } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -217,7 +218,8 @@ function TeamView({
   month: string;
   onMonthChange: (m: string) => void;
 }): JSX.Element {
-  const { data: summary, isLoading: summaryLoading } = useCrmSummary();
+  const { data: summaryData, isLoading: summaryLoading } = useCrmSummary();
+  const summary = summaryData as CrmSummaryWithMonthlyPipeline | undefined;
   const { data: targets, isLoading: targetsLoading } = useMonthlyTargets(month);
   const { data: agents } = useSalesAgents();
   const setTarget = useSetTarget();
@@ -309,7 +311,22 @@ function TeamView({
       </div>
 
       {/* Hero metrics */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <SectionCard>
+          <MetricHero
+            value={formatCurrency(summary?.currentMonthPipelineValue ?? 0)}
+            label="Pipeline value — this month"
+            trendLabel={`${summary?.currentMonthActiveOpportunities ?? 0} active · new this month`}
+            isLoading={summaryLoading}
+            size="md"
+          />
+          <Link
+            href="/crm/reports/pipeline"
+            className="mt-2 inline-block text-xs text-cdy-red hover:underline"
+          >
+            Pipeline history →
+          </Link>
+        </SectionCard>
         <SectionCard>
           <MetricHero
             value={String(summary?.totalInPipeline ?? 0)}
@@ -322,7 +339,8 @@ function TeamView({
         <SectionCard>
           <MetricHero
             value={formatCurrency(summary?.totalPipelineValue ?? 0)}
-            label="Pipeline value"
+            label="All open pipeline"
+            trendLabel="cumulative, all creation months"
             isLoading={summaryLoading}
             size="md"
           />

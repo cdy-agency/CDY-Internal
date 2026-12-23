@@ -8,6 +8,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useCreateClient, useSalesAgents } from '@/hooks/useCrm';
 import { useVentureLookup } from '@/hooks/useVentures';
+import {
+  ClientVatFields,
+  EMPTY_CLIENT_VAT,
+  clientVatPayload,
+  validateClientVat,
+  type ClientVatForm,
+} from '@/components/crm/clients/ClientVatFields';
 
 const CLIENT_TYPE_OPTIONS = [
   { value: 'COMPANY',    label: '🏢 Company',    desc: 'Business, NGO, organisation' },
@@ -72,6 +79,7 @@ export function AddClientDrawer({
     serviceCurrency: 'RWF',
     ventureId: '',
   });
+  const [vat, setVat] = useState<ClientVatForm>({ ...EMPTY_CLIENT_VAT });
   const [error, setError] = useState('');
 
   if (!open) return null;
@@ -97,9 +105,16 @@ export function AddClientDrawer({
       setError('Please select the primary service for this client');
       return;
     }
+    const vatError = validateClientVat(vat);
+    if (vatError) {
+      setError(vatError);
+      return;
+    }
     setError('');
     try {
-      const client = await createClient.mutateAsync({
+      // Built as a variable: the VAT fields are accepted by the API
+      // (CreateDirectClientDto) but not yet declared on useCreateClient's input type.
+      const payload = {
         clientType: form.clientType,
         companyName: form.clientType === 'COMPANY' ? form.companyName : undefined,
         contactName: form.contactName,
@@ -116,7 +131,9 @@ export function AddClientDrawer({
         serviceValue: form.serviceValue ? Number(form.serviceValue) : undefined,
         serviceCurrency: form.serviceCurrency || 'RWF',
         ventureId: form.ventureId || undefined,
-      });
+        ...clientVatPayload(vat),
+      };
+      const client = await createClient.mutateAsync(payload);
       toast.success(
         `${form.clientType === 'INDIVIDUAL' ? form.contactName : (form.companyName || form.contactName)} added as a client`,
       );
@@ -140,6 +157,7 @@ export function AddClientDrawer({
         serviceCurrency: 'RWF',
         ventureId: '',
       });
+      setVat({ ...EMPTY_CLIENT_VAT });
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -375,6 +393,8 @@ export function AddClientDrawer({
               ) : null}
             </div>
           )}
+
+          <ClientVatFields value={vat} onChange={setVat} />
 
           <div>
             <Label className="text-cdy-muted">Industry</Label>

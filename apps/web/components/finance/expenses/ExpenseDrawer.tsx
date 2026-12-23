@@ -9,7 +9,14 @@ import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { EXPENSE_CATEGORIES } from '@/components/finance/expenses/ExpenseCategoryBadge';
+import {
+  EXPENSE_CATEGORIES,
+  ASSET_CATEGORIES,
+  DEPRECIATION_METHODS,
+  EXPENSE_CLASSIFICATION_LABELS,
+  type ExpenseClassification,
+} from '@/components/finance/expenses/ExpenseCategoryBadge';
+import { CompanyAccountSelect } from '@/components/finance/accounts/CompanyAccountSelect';
 import { useProjectLookup } from '@/hooks/useProjects';
 import type { ApiResponse, ExpenseRecord } from '@cdy/shared';
 import { ExpenseCategory } from '@cdy/shared';
@@ -22,6 +29,21 @@ interface ExpenseDrawerProps {
 }
 
 const CURRENCIES = ['RWF'];
+
+const SELECT_CLASS =
+  'flex h-10 w-full rounded-md border border-cdy-navy-border bg-cdy-navy px-3 py-2 text-sm text-cdy-white';
+
+/** Accounting fields the API returns on an expense (not yet in @cdy/shared). */
+interface ExpenseAccountingFields {
+  classification?: ExpenseClassification | null;
+  accountId?: string | null;
+  inputVatAmount?: number | string | null;
+  inputVatEligible?: boolean | null;
+  supplierInvoiceNumber?: string | null;
+  supplierTin?: string | null;
+  paymentMethod?: string | null;
+  paymentReference?: string | null;
+}
 
 function todayString(): string {
   return format(new Date(), 'yyyy-MM-dd');
@@ -61,6 +83,24 @@ export function ExpenseDrawer({
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
+  // Accounting
+  const [classification, setClassification] =
+    useState<ExpenseClassification>('OPERATING_EXPENSE');
+  const [accountId, setAccountId] = useState('');
+  const [inputVatAmount, setInputVatAmount] = useState('');
+  const [inputVatEligible, setInputVatEligible] = useState(false);
+  const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState('');
+  const [supplierTin, setSupplierTin] = useState('');
+  // Asset purchase
+  const [assetName, setAssetName] = useState('');
+  const [assetCategory, setAssetCategory] = useState(ASSET_CATEGORIES[0].value);
+  const [usefulLifeMonths, setUsefulLifeMonths] = useState('36');
+  const [depreciationMethod, setDepreciationMethod] = useState('STRAIGHT_LINE');
+  const [salvageValue, setSalvageValue] = useState('');
+  const [assetDescription, setAssetDescription] = useState('');
+
+  const isAsset = classification === 'ASSET_PURCHASE';
+
   useEffect(() => {
     if (open && expense) {
       setVendorName(expense.vendorName);
@@ -70,10 +110,26 @@ export function ExpenseDrawer({
       setDate(expense.date.split('T')[0]);
       setProjectId(expense.projectId ?? '');
       setNotes(expense.notes ?? '');
-      setPaymentMethod((expense as unknown as Record<string, string>).paymentMethod ?? '');
-      setPaymentReference((expense as unknown as Record<string, string>).paymentReference ?? '');
+      const acc = expense as ExpenseRecord & ExpenseAccountingFields;
+      setPaymentMethod(acc.paymentMethod ?? '');
+      setPaymentReference(acc.paymentReference ?? '');
       setReceiptFile(null);
       setPreviewUrl(null);
+      setClassification(acc.classification ?? 'OPERATING_EXPENSE');
+      setAccountId(acc.accountId ?? '');
+      const vat = Number(acc.inputVatAmount ?? 0);
+      setInputVatAmount(vat > 0 ? String(vat) : '');
+      setInputVatEligible(Boolean(acc.inputVatEligible));
+      setSupplierInvoiceNumber(acc.supplierInvoiceNumber ?? '');
+      setSupplierTin(acc.supplierTin ?? '');
+      // The expense payload does not include the linked fixed asset, so asset
+      // fields start blank on edit and are only sent when filled in.
+      setAssetName('');
+      setAssetCategory(ASSET_CATEGORIES[0].value);
+      setUsefulLifeMonths('');
+      setDepreciationMethod('');
+      setSalvageValue('');
+      setAssetDescription('');
     } else if (open && !expense) {
       setVendorName('');
       setCategory(ExpenseCategory.OTHER);
@@ -86,6 +142,18 @@ export function ExpenseDrawer({
       setPaymentReference('');
       setReceiptFile(null);
       setPreviewUrl(null);
+      setClassification('OPERATING_EXPENSE');
+      setAccountId('');
+      setInputVatAmount('');
+      setInputVatEligible(false);
+      setSupplierInvoiceNumber('');
+      setSupplierTin('');
+      setAssetName('');
+      setAssetCategory(ASSET_CATEGORIES[0].value);
+      setUsefulLifeMonths('36');
+      setDepreciationMethod('STRAIGHT_LINE');
+      setSalvageValue('');
+      setAssetDescription('');
     }
   }, [open, expense]);
 
@@ -124,6 +192,28 @@ export function ExpenseDrawer({
     e.preventDefault();
     if (isReadOnly) return;
 
+    const amountNum = parseFloat(amount);
+    const vatNum = inputVatAmount ? parseFloat(inputVatAmount) : 0;
+    if (!Number.isFinite(vatNum) || vatNum < 0 || (Number.isFinite(amountNum) && vatNum > amountNum)) {
+      toast.error('Input VAT must be between 0 and the expense amount');
+      return;
+    }
+    if (isAsset && !isEdit) {
+      if (!assetName.trim()) {
+        toast.error('Asset name is required for an asset purchase');
+        return;
+      }
+      const life = parseInt(usefulLifeMonths, 10);
+      if (!Number.isInteger(life) || life < 1 || life > 600) {
+        toast.error('Useful life must be between 1 and 600 months');
+        return;
+      }
+      if (salvageValue && parseFloat(salvageValue) > amountNum) {
+        toast.error('Salvage value cannot exceed the purchase value');
+        return;
+      }
+    }
+
     setLoading(true);
     setUploadProgress(0);
 
@@ -141,6 +231,22 @@ export function ExpenseDrawer({
       if (paymentMethod) formData.append('paymentMethod', paymentMethod);
       if (paymentReference) formData.append('paymentReference', paymentReference);
 
+      formData.append('classification', classification);
+      if (accountId) formData.append('accountId', accountId);
+      if (vatNum > 0) formData.append('inputVatAmount', String(vatNum));
+      formData.append('inputVatEligible', vatNum > 0 && inputVatEligible ? 'true' : 'false');
+      if (supplierInvoiceNumber.trim())
+        formData.append('supplierInvoiceNumber', supplierInvoiceNumber.trim());
+      if (supplierTin.trim()) formData.append('supplierTin', supplierTin.trim());
+      if (isAsset) {
+        formData.append('assetName', assetName.trim());
+        formData.append('assetCategory', assetCategory);
+        formData.append('usefulLifeMonths', String(parseInt(usefulLifeMonths, 10)));
+        if (depreciationMethod) formData.append('depreciationMethod', depreciationMethod);
+        if (salvageValue) formData.append('salvageValue', salvageValue);
+        if (assetDescription.trim()) formData.append('assetDescription', assetDescription.trim());
+      }
+
       if (isEdit && expense) {
         await api.patch<ApiResponse<ExpenseRecord>>(
           `/expenses/${expense.id}`,
@@ -154,6 +260,21 @@ export function ExpenseDrawer({
             notes: notes || undefined,
             paymentMethod: paymentMethod || undefined,
             paymentReference: paymentReference || undefined,
+            accountId: accountId || undefined,
+            inputVatAmount: vatNum,
+            inputVatEligible: vatNum > 0 && inputVatEligible,
+            supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
+            supplierTin: supplierTin.trim() || undefined,
+            // Asset details: only the ones filled in (the API keeps the rest).
+            ...(isAsset && assetName.trim() ? { assetName: assetName.trim(), assetCategory } : {}),
+            ...(isAsset && usefulLifeMonths
+              ? { usefulLifeMonths: parseInt(usefulLifeMonths, 10) }
+              : {}),
+            ...(isAsset && depreciationMethod ? { depreciationMethod } : {}),
+            ...(isAsset && salvageValue ? { salvageValue: parseFloat(salvageValue) } : {}),
+            ...(isAsset && assetDescription.trim()
+              ? { assetDescription: assetDescription.trim() }
+              : {}),
           },
         );
         toast.success('Expense updated');
@@ -170,6 +291,7 @@ export function ExpenseDrawer({
 
       await queryClient.invalidateQueries({ queryKey: ['expenses'] });
       await queryClient.invalidateQueries({ queryKey: ['finance', 'summary'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
       onClose();
     } catch (err) {
       const axiosErr = err as AxiosError<{ message?: string }>;
@@ -221,7 +343,36 @@ export function ExpenseDrawer({
         >
           <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
             <div className="space-y-2">
-              <Label htmlFor="vendorName">Vendor Name</Label>
+              <Label>Expense Type</Label>
+              <div className="grid grid-cols-2 gap-2">
+                {(Object.keys(EXPENSE_CLASSIFICATION_LABELS) as ExpenseClassification[]).map(
+                  (c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={isReadOnly || isEdit}
+                      onClick={() => setClassification(c)}
+                      className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed ${
+                        classification === c
+                          ? 'border-cdy-red bg-cdy-red/20 text-cdy-red'
+                          : 'border-cdy-navy-border bg-cdy-navy text-cdy-muted hover:border-cdy-red/50 hover:text-cdy-white'
+                      }`}
+                    >
+                      {EXPENSE_CLASSIFICATION_LABELS[c]}
+                    </button>
+                  ),
+                )}
+              </div>
+              <p className="text-xs text-cdy-muted">
+                {isAsset
+                  ? 'Asset purchases are capitalised to the fixed-asset register and depreciated over their useful life — they do not hit the P&L in full.'
+                  : 'Day-to-day running costs, recorded straight to the P&L.'}
+                {isEdit && ' The expense type cannot be changed after logging.'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="vendorName">{isAsset ? 'Supplier' : 'Vendor Name'}</Label>
               <Input
                 id="vendorName"
                 value={vendorName}
@@ -252,7 +403,7 @@ export function ExpenseDrawer({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="amount">Amount</Label>
+                <Label htmlFor="amount">{isAsset ? 'Purchase Value' : 'Amount'}</Label>
                 <Input
                   id="amount"
                   type="number"
@@ -283,7 +434,7 @@ export function ExpenseDrawer({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="date">Date</Label>
+              <Label htmlFor="date">{isAsset ? 'Purchase Date' : 'Date'}</Label>
               <Input
                 id="date"
                 type="date"
@@ -292,6 +443,172 @@ export function ExpenseDrawer({
                 disabled={isReadOnly}
                 required
               />
+            </div>
+
+            {isAsset && (
+              <div className="space-y-4 rounded-lg border border-indigo-500/30 bg-indigo-500/5 p-4">
+                <p className="text-sm font-medium text-cdy-white">Asset details</p>
+                {isEdit && (
+                  <p className="text-xs text-cdy-muted">
+                    Leave a field blank to keep the asset&apos;s current value; fill it in to change it.
+                  </p>
+                )}
+                <div className="space-y-2">
+                  <Label htmlFor="assetName">Asset Name</Label>
+                  <Input
+                    id="assetName"
+                    value={assetName}
+                    onChange={(e) => setAssetName(e.target.value)}
+                    disabled={isReadOnly}
+                    placeholder="e.g. Sony FX3 camera"
+                    required={!isEdit}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="assetCategory">Asset Category</Label>
+                  <select
+                    id="assetCategory"
+                    value={assetCategory}
+                    onChange={(e) => setAssetCategory(e.target.value)}
+                    disabled={isReadOnly}
+                    className={SELECT_CLASS}
+                  >
+                    {ASSET_CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <p className="text-xs text-cdy-muted">
+                  Purchase value = the amount above
+                  {amount ? ` (${amount} ${currency})` : ''}; purchase date = the date above.
+                </p>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="usefulLifeMonths">Useful Life (months)</Label>
+                    <Input
+                      id="usefulLifeMonths"
+                      type="number"
+                      min="1"
+                      max="600"
+                      step="1"
+                      value={usefulLifeMonths}
+                      onChange={(e) => setUsefulLifeMonths(e.target.value)}
+                      disabled={isReadOnly}
+                      required={!isEdit}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="depreciationMethod">Depreciation Method</Label>
+                    <select
+                      id="depreciationMethod"
+                      value={depreciationMethod}
+                      onChange={(e) => setDepreciationMethod(e.target.value)}
+                      disabled={isReadOnly}
+                      className={SELECT_CLASS}
+                    >
+                      {isEdit && <option value="">Keep current</option>}
+                      {DEPRECIATION_METHODS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="salvageValue">Salvage Value (optional)</Label>
+                  <Input
+                    id="salvageValue"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={salvageValue}
+                    onChange={(e) => setSalvageValue(e.target.value)}
+                    disabled={isReadOnly}
+                    placeholder="0"
+                  />
+                  <p className="text-xs text-cdy-muted">
+                    Expected value at the end of its useful life.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="assetDescription">Description (optional)</Label>
+                  <textarea
+                    id="assetDescription"
+                    rows={2}
+                    value={assetDescription}
+                    onChange={(e) => setAssetDescription(e.target.value)}
+                    disabled={isReadOnly}
+                    className="flex w-full rounded-md border border-cdy-navy-border bg-cdy-navy px-3 py-2 text-sm text-cdy-white placeholder:text-cdy-muted focus:outline-none focus:ring-2 focus:ring-cdy-red"
+                  />
+                </div>
+              </div>
+            )}
+
+            <CompanyAccountSelect
+              label="Paid From (optional)"
+              value={accountId}
+              onChange={setAccountId}
+              disabled={isReadOnly}
+              hint="The company bank / mobile-money / cash account the money left."
+            />
+
+            <div className="space-y-3 rounded-lg border border-cdy-navy-border p-4">
+              <p className="text-sm font-medium text-cdy-white">Supplier &amp; VAT</p>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="inputVatAmount">Input VAT Amount</Label>
+                  <Input
+                    id="inputVatAmount"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={inputVatAmount}
+                    onChange={(e) => setInputVatAmount(e.target.value)}
+                    disabled={isReadOnly}
+                    placeholder="0"
+                  />
+                  <p className="text-xs text-cdy-muted">VAT included in the amount above.</p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="supplierInvoiceNumber">Supplier Invoice No.</Label>
+                  <Input
+                    id="supplierInvoiceNumber"
+                    value={supplierInvoiceNumber}
+                    onChange={(e) => setSupplierInvoiceNumber(e.target.value)}
+                    disabled={isReadOnly}
+                    placeholder="Optional"
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="supplierTin">Supplier TIN</Label>
+                <Input
+                  id="supplierTin"
+                  value={supplierTin}
+                  onChange={(e) => setSupplierTin(e.target.value)}
+                  disabled={isReadOnly}
+                  placeholder="Optional"
+                />
+              </div>
+              <label className="flex items-start gap-2 text-sm text-cdy-white">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={inputVatEligible}
+                  onChange={(e) => setInputVatEligible(e.target.checked)}
+                  disabled={isReadOnly || !(parseFloat(inputVatAmount) > 0)}
+                />
+                <span>
+                  VAT recoverable
+                  <span className="block text-xs text-cdy-muted">
+                    Tick only when a valid VAT (EBM) invoice from the supplier is on file.
+                    Recoverable VAT is claimed back from RRA instead of being a cost.
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="space-y-2">

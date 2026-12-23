@@ -34,6 +34,8 @@ export function AddCompanyAccountModal({
   const [provider, setProvider] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [currency, setCurrency] = useState('');
+  const [openingBalance, setOpeningBalance] = useState('');
+  const [openingBalanceDate, setOpeningBalanceDate] = useState('');
 
   useEffect(() => {
     if (open) {
@@ -42,11 +44,22 @@ export function AddCompanyAccountModal({
       setProvider('');
       setAccountNumber('');
       setCurrency('');
+      setOpeningBalance('');
+      setOpeningBalanceDate('');
     }
   }, [open]);
 
   async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+    const ob = openingBalance.trim() ? Number(openingBalance) : undefined;
+    if (ob !== undefined && !Number.isFinite(ob)) {
+      toast.error('Opening balance must be a number');
+      return;
+    }
+    if (ob !== undefined && ob !== 0 && !openingBalanceDate) {
+      toast.error('Pick the date the opening balance applies to');
+      return;
+    }
     setLoading(true);
     try {
       await api.post<ApiResponse<CompanyAccountRecord>>('/company-accounts', {
@@ -55,9 +68,13 @@ export function AddCompanyAccountModal({
         provider: provider || undefined,
         accountNumber: accountNumber || undefined,
         currency: currency || undefined,
+        ...(ob !== undefined ? { openingBalance: ob } : {}),
+        ...(openingBalanceDate ? { openingBalanceDate } : {}),
       });
       toast.success('Account added');
       await queryClient.invalidateQueries({ queryKey: ['company-accounts'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
+      await queryClient.invalidateQueries({ queryKey: ['finance', 'reserve'] });
       onClose();
     } catch (err) {
       const axiosErr = err as AxiosError<{ message?: string }>;
@@ -142,6 +159,32 @@ export function AddCompanyAccountModal({
                 placeholder="RWF"
               />
             </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="accountOpeningBalance">Opening balance (optional)</Label>
+                <Input
+                  id="accountOpeningBalance"
+                  type="number"
+                  step="0.01"
+                  value={openingBalance}
+                  onChange={(e) => setOpeningBalance(e.target.value)}
+                  placeholder="0"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="accountOpeningBalanceDate">Opening balance date</Label>
+                <Input
+                  id="accountOpeningBalanceDate"
+                  type="date"
+                  value={openingBalanceDate}
+                  onChange={(e) => setOpeningBalanceDate(e.target.value)}
+                />
+              </div>
+            </div>
+            <p className="text-xs text-cdy-muted">
+              The balance on this date, before any transaction recorded in the system. It is posted
+              to the ledger against opening-balance equity.
+            </p>
             <div className="flex gap-3 pt-2">
               <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
                 Cancel

@@ -1,9 +1,17 @@
 import { ExpenseCategory } from '@cdy/shared';
 
-const CATEGORY_CONFIG: Record<
-  ExpenseCategory,
-  { label: string; className: string }
-> = {
+/**
+ * Categories added on the backend (Prisma `ExpenseCategory`) that the shared
+ * enum in @cdy/shared does not carry yet. Typed as ExpenseCategory so every
+ * consumer keeps compiling; the runtime value is the backend enum string.
+ */
+export const EXTRA_EXPENSE_CATEGORIES = {
+  RENT: 'RENT' as ExpenseCategory,
+  UTILITIES: 'UTILITIES' as ExpenseCategory,
+  EQUIPMENT_RENTAL: 'EQUIPMENT_RENTAL' as ExpenseCategory,
+} as const;
+
+const CATEGORY_CONFIG: Record<string, { label: string; className: string }> = {
   [ExpenseCategory.STAFF]: {
     label: 'Staff & Payroll',
     className: 'bg-blue-500/10 text-blue-400 border-blue-500/30',
@@ -19,6 +27,18 @@ const CATEGORY_CONFIG: Record<
   [ExpenseCategory.OFFICE]: {
     label: 'Office & Admin',
     className: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
+  },
+  [EXTRA_EXPENSE_CATEGORIES.RENT]: {
+    label: 'Rent',
+    className: 'bg-teal-500/10 text-teal-400 border-teal-500/30',
+  },
+  [EXTRA_EXPENSE_CATEGORIES.UTILITIES]: {
+    label: 'Utilities',
+    className: 'bg-sky-500/10 text-sky-400 border-sky-500/30',
+  },
+  [EXTRA_EXPENSE_CATEGORIES.EQUIPMENT_RENTAL]: {
+    label: 'Equipment Rental',
+    className: 'bg-lime-500/10 text-lime-400 border-lime-500/30',
   },
   [ExpenseCategory.TRAVEL]: {
     label: 'Travel',
@@ -47,7 +67,7 @@ const CATEGORY_CONFIG: Record<
 };
 
 interface ExpenseCategoryBadgeProps {
-  category: ExpenseCategory;
+  category: ExpenseCategory | string;
 }
 
 export function ExpenseCategoryBadge({
@@ -77,6 +97,9 @@ export const FINANCE_CATEGORIES: { value: string; label: string }[] = [
   { value: 'SOFTWARE', label: 'Software & Technology' },
   { value: 'MARKETING', label: 'Marketing' },
   { value: 'OFFICE', label: 'Office & Admin' },
+  { value: 'RENT', label: 'Rent' },
+  { value: 'UTILITIES', label: 'Utilities' },
+  { value: 'EQUIPMENT_RENTAL', label: 'Equipment Rental' },
   { value: 'TRAVEL', label: 'Travel' },
   { value: 'SUPPLIER', label: 'Supplier / Vendor' },
   { value: 'COMMISSION', label: 'Commission' },
@@ -85,4 +108,49 @@ export const FINANCE_CATEGORIES: { value: string; label: string }[] = [
   { value: 'RENTAL', label: 'Rental' },
   { value: 'LOAN', label: 'Loan' },
   { value: 'OTHER', label: 'Other' },
+];
+
+// ─── Accounting classification ─────────────────────────────────
+
+/** Expense classification (accounting treatment), mirrors the Prisma enum. */
+export type ExpenseClassification = 'OPERATING_EXPENSE' | 'ASSET_PURCHASE';
+
+export const EXPENSE_CLASSIFICATION_LABELS: Record<ExpenseClassification, string> = {
+  OPERATING_EXPENSE: 'Operating Expense',
+  ASSET_PURCHASE: 'Asset Purchase',
+};
+
+export function ExpenseClassificationBadge({
+  classification,
+}: {
+  classification?: string | null;
+}): JSX.Element {
+  const isAsset = classification === 'ASSET_PURCHASE';
+  return (
+    <span
+      className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+        isAsset
+          ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300'
+          : 'border-cdy-navy-border bg-cdy-navy text-cdy-muted'
+      }`}
+    >
+      {isAsset ? 'Asset Purchase' : 'Operating Expense'}
+    </span>
+  );
+}
+
+/** Fixed-asset categories (Prisma `AssetCategory`). */
+export const ASSET_CATEGORIES: { value: string; label: string }[] = [
+  { value: 'EQUIPMENT_MACHINERY', label: 'Equipment & Machinery' },
+  { value: 'FURNITURE_OFFICE', label: 'Furniture & Office Equipment' },
+  { value: 'COMPUTERS_IT', label: 'Computers & IT Equipment' },
+  { value: 'VEHICLES', label: 'Vehicles' },
+  { value: 'OTHER', label: 'Other Company Assets' },
+];
+
+/** Prisma `DepreciationMethod`. */
+export const DEPRECIATION_METHODS: { value: string; label: string }[] = [
+  { value: 'STRAIGHT_LINE', label: 'Straight line' },
+  { value: 'DECLINING_BALANCE', label: 'Declining balance' },
+  { value: 'NONE', label: 'None (not depreciated)' },
 ];

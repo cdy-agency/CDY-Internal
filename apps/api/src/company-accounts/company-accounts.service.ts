@@ -40,12 +40,28 @@ export class CompanyAccountsService {
         provider: dto.provider ?? null,
         accountNumber: dto.accountNumber ?? null,
         currency: dto.currency ?? null,
+        openingBalance: dto.openingBalance ?? 0,
+        openingBalanceDate: dto.openingBalanceDate ? new Date(dto.openingBalanceDate) : null,
         createdBy: userId,
       },
     });
 
     this.logger.log(`Company account created: ${account.name}`);
     return this.serialize(account);
+  }
+
+  /** Set / correct the opening balance. The ledger re-posts it (reversal + new posting). */
+  async setOpeningBalance(id: string, openingBalance: number, openingBalanceDate?: string) {
+    const account = await this.prisma.companyAccount.findFirst({ where: { id, deletedAt: null } });
+    if (!account) throw new NotFoundException('Company account not found');
+    const updated = await this.prisma.companyAccount.update({
+      where: { id },
+      data: {
+        openingBalance,
+        openingBalanceDate: openingBalanceDate ? new Date(openingBalanceDate) : account.openingBalanceDate,
+      },
+    });
+    return this.serialize(updated);
   }
 
   async deactivate(id: string) {
@@ -72,6 +88,8 @@ export class CompanyAccountsService {
       provider: account.provider,
       accountNumber: account.accountNumber,
       currency: account.currency,
+      openingBalance: Number(account.openingBalance ?? 0),
+      openingBalanceDate: account.openingBalanceDate ? account.openingBalanceDate.toISOString() : null,
       isActive: account.isActive,
       createdBy: account.createdBy,
       createdAt: account.createdAt.toISOString(),

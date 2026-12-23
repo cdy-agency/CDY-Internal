@@ -1,4 +1,6 @@
+import { TaxType } from '@prisma/client';
 import {
+  IsEnum,
   IsString,
   IsNotEmpty,
   IsNumber,
@@ -38,4 +40,14 @@ export class TaxPaymentDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** VAT (default), PAYE or OTHER. Drives the ledger posting. */
+  @IsOptional()
+  @IsEnum(TaxType)
+  taxType?: TaxType;
+
+  /** Company account the payment was made from. */
+  @IsOptional()
+  @IsString()
+  accountId?: string;
 }

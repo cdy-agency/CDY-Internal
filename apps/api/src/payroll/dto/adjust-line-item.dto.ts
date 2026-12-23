@@ -27,6 +27,12 @@ export class AdjustLineItemDto {
   @Min(0)
   otherDeductions?: number;
 
+  /** Salary advance recovered from this payslip (shown as a separate line). */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  advanceRecovery?: number;
+
   @IsString()
   @IsNotEmpty()
   reason!: string;

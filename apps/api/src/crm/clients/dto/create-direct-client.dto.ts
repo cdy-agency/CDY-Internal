@@ -7,8 +7,10 @@ import {
   IsString,
   MaxLength,
   Min,
+  IsBoolean,
+  Max,
 } from 'class-validator';
-import { ClientService, ClientSource, ClientType } from '@prisma/client';
+import { ClientService, ClientSource, ClientType, VatPricingMode } from '@prisma/client';
 
 export class CreateDirectClientDto {
   @IsEnum(ClientType)
@@ -77,4 +79,27 @@ export class CreateDirectClientDto {
   @IsOptional()
   @IsString()
   ventureId?: string;
+
+  // ── VAT configuration (Rwanda standard rate 18%) ──
+  /** Does this client pay VAT? */
+  @IsOptional()
+  @IsBoolean()
+  vatApplicable?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  vatRate?: number;
+
+  /** EXCLUSIVE: VAT added on top of prices. INCLUSIVE: prices include VAT. */
+  @IsOptional()
+  @IsEnum(VatPricingMode)
+  vatPricing?: VatPricingMode;
+
+  /** Client TIN, shown on VAT records. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  taxId?: string;
 }

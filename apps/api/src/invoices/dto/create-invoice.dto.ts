@@ -1,5 +1,8 @@
 import { Type } from 'class-transformer';
+import { IncomeCategory } from '@prisma/client';
 import {
+  IsBoolean,
+  IsEnum,
   IsString,
   IsOptional,
   IsNumber,
@@ -69,4 +72,15 @@ export class CreateInvoiceDto {
   @IsOptional()
   @IsString()
   ventureId?: string;
+
+  /** true = line prices already include VAT (VAT is backed out, not added).
+   *  Defaults to the client's VAT pricing setting. */
+  @IsOptional()
+  @IsBoolean()
+  vatInclusive?: boolean;
+
+  /** Income classification override. Defaults from serviceType. */
+  @IsOptional()
+  @IsEnum(IncomeCategory)
+  incomeCategory?: IncomeCategory;
 }

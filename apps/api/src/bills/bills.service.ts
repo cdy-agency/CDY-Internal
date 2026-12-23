@@ -30,6 +30,9 @@ export class BillsService {
         currency: dto.currency ?? 'RWF',
         dueDate: new Date(dto.dueDate),
         notes: dto.notes,
+        vatAmount: Math.min(dto.vatAmount ?? 0, dto.amount),
+        vatEligible: dto.vatEligible ?? false,
+        supplierInvoiceNumber: dto.supplierInvoiceNumber,
         createdBy: userId,
       },
     });
@@ -129,6 +132,9 @@ export class BillsService {
         ...(dto.currency !== undefined && { currency: dto.currency }),
         ...(dto.dueDate !== undefined && { dueDate: new Date(dto.dueDate) }),
         ...(dto.notes !== undefined && { notes: dto.notes }),
+        ...(dto.vatAmount !== undefined && { vatAmount: dto.vatAmount }),
+        ...(dto.vatEligible !== undefined && { vatEligible: dto.vatEligible }),
+        ...(dto.supplierInvoiceNumber !== undefined && { supplierInvoiceNumber: dto.supplierInvoiceNumber }),
       },
     });
     return this.serialize(bill);
@@ -167,6 +173,10 @@ export class BillsService {
         createdBy: auditCtx.userId,
         paymentMethod: dto.method ?? null,
         paymentReference: dto.reference ?? null,
+        // Links the payment to the bill: the ledger treats it as settling
+        // accounts payable, not as a second expense.
+        billId: bill.id,
+        accountId: dto.accountId ?? null,
       } as any,
     }).catch((err: unknown) => {
       this.logger.error(`Auto-expense creation failed for bill ${id}`, String(err));
@@ -230,6 +240,7 @@ export class BillsService {
     return {
       ...bill,
       amount: Number(bill.amount),
+      vatAmount: Number((bill as { vatAmount?: Prisma.Decimal }).vatAmount ?? 0),
       daysUntilDue,
       isOverdue:
         bill.status === BillStatus.UNPAID && bill.dueDate < now,

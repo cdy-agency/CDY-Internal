@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import type { ApiResponse, BillRecord } from '@cdy/shared';
 import { PaymentMethod } from '@cdy/shared';
 import type { AxiosError } from 'axios';
+import { CompanyAccountSelect } from '@/components/finance/accounts/CompanyAccountSelect';
 
 interface BillPayModalProps {
   open: boolean;
@@ -42,12 +43,14 @@ export function BillPayModal({
     PaymentMethod.BANK_TRANSFER,
   );
   const [reference, setReference] = useState('');
+  const [accountId, setAccountId] = useState('');
 
   useEffect(() => {
     if (open) {
       setPaidAt(todayString());
       setMethod(PaymentMethod.BANK_TRANSFER);
       setReference('');
+      setAccountId('');
     }
   }, [open]);
 
@@ -60,10 +63,12 @@ export function BillPayModal({
         paidAt,
         method,
         reference: reference || undefined,
+        accountId: accountId || undefined,
       });
       toast.success(`Bill for ${bill.vendorName} marked as paid`);
       await queryClient.invalidateQueries({ queryKey: ['bills'] });
       await queryClient.invalidateQueries({ queryKey: ['finance', 'summary'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
       onClose();
     } catch (err) {
       const axiosErr = err as AxiosError<{ message?: string }>;
@@ -135,6 +140,13 @@ export function BillPayModal({
                 ))}
               </select>
             </div>
+
+            <CompanyAccountSelect
+              id="bill-pay-account"
+              label="Paid From (optional)"
+              value={accountId}
+              onChange={setAccountId}
+            />
 
             <div className="space-y-2">
               <Label htmlFor="reference">Reference (optional)</Label>

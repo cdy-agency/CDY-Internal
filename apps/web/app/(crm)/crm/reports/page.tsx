@@ -1,10 +1,17 @@
 'use client';
 
 import Link from 'next/link';
-import { BarChart3, Search, TrendingUp } from 'lucide-react';
+import { BarChart3, LineChart, Search, TrendingUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 const reports = [
+  {
+    title: 'Pipeline History',
+    description: 'Monthly pipeline value (resets each month), won value and conversion',
+    href: '/crm/reports/pipeline',
+    icon: LineChart,
+    emoji: '📈',
+  },
   {
     title: 'Conversion Funnel',
     description: 'Lead-to-client conversion tracking',
@@ -41,7 +48,7 @@ export default function CrmReportsLandingPage(): JSX.Element {
 
       <h1 className="text-2xl font-semibold text-cdy-white">CRM Reports</h1>
 
-      <div className="grid gap-6 md:grid-cols-3">
+      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
         {reports.map((report) => (
           <div
             key={report.href}

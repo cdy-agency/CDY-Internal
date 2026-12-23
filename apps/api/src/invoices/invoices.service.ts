@@ -19,6 +19,7 @@ import { AuditContext } from '../common/audit/audit.context';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WriteOffInvoiceDto } from './dto/write-off-invoice.dto';
 import { TaxService } from '../tax/tax.service';
+import { computeVat } from '../common/vat.util';
 
 interface LineItemWithAmount extends LineItemDto {
   amount: number;
@@ -92,6 +93,18 @@ export class InvoicesService {
     let taxRateId: string | null = null;
     let taxRatePercent = dto.taxRate ?? 0;
 
+    // Client VAT configuration is the default; an explicit taxRate /
+    // taxRateId / vatInclusive on the request overrides it.
+    const vatClient = await this.prisma.client.findFirst({
+      where: { id: dto.clientId },
+      select: { vatApplicable: true, vatRate: true, vatPricing: true },
+    });
+    const clientVatDefault =
+      dto.taxRate === undefined && !dto.taxRateId && !dto.country && vatClient?.vatApplicable;
+    if (clientVatDefault) taxRatePercent = Number(vatClient!.vatRate);
+    const vatInclusive =
+      dto.vatInclusive ?? (vatClient?.vatApplicable ? vatClient.vatPricing === 'INCLUSIVE' : false);
+
     if (dto.taxRateId) {
       const rate = await this.taxService.findById(dto.taxRateId);
       taxRateId = dto.taxRateId;
@@ -109,7 +122,7 @@ export class InvoicesService {
     }
 
     const { subtotal, taxAmount, total, lineItemsWithAmounts } =
-      this.calculateTotals(dto.lineItems, taxRatePercent);
+      this.calculateTotals(dto.lineItems, taxRatePercent, vatInclusive);
 
     let resolvedVentureId = dto.ventureId ?? null;
     if (!resolvedVentureId && dto.clientId) {
@@ -133,6 +146,8 @@ export class InvoicesService {
         taxAmount,
         total,
         taxRateId,
+        vatInclusive,
+        incomeCategory: dto.incomeCategory ?? null,
         currency: dto.currency ?? 'RWF',
         dueDate: new Date(dto.dueDate),
         notes: dto.notes,
@@ -293,11 +308,12 @@ export class InvoicesService {
     }
 
     const taxRate = dto.taxRate ?? Number(existing.taxRate);
+    const vatInclusive = dto.vatInclusive ?? existing.vatInclusive;
     const lineItems =
       dto.lineItems ??
       (existing.lineItems as unknown as LineItemDto[]);
     const { subtotal, taxAmount, total, lineItemsWithAmounts } =
-      this.calculateTotals(lineItems, taxRate);
+      this.calculateTotals(lineItems, taxRate, vatInclusive);
 
     const invoice = await this.prisma.invoice.update({
       where: { id },
@@ -308,7 +324,9 @@ export class InvoicesService {
           lineItems: lineItemsWithAmounts as unknown as Prisma.InputJsonValue,
         }),
         ...(dto.taxRate !== undefined && { taxRate }),
-        ...(dto.lineItems !== undefined || dto.taxRate !== undefined
+        ...(dto.vatInclusive !== undefined && { vatInclusive }),
+        ...(dto.incomeCategory !== undefined && { incomeCategory: dto.incomeCategory }),
+        ...(dto.lineItems !== undefined || dto.taxRate !== undefined || dto.vatInclusive !== undefined
           ? { subtotal, taxAmount, total }
           : {}),
         ...(dto.currency !== undefined && { currency: dto.currency }),
@@ -512,6 +530,7 @@ export class InvoicesService {
   private calculateTotals(
     lineItems: LineItemDto[],
     taxRate: number,
+    vatInclusive = false,
   ): {
     subtotal: Prisma.Decimal;
     taxAmount: Prisma.Decimal;
@@ -527,13 +546,13 @@ export class InvoicesService {
       (sum, item) => sum + item.amount,
       0,
     );
-    const subtotal = new Prisma.Decimal(subtotalNum.toFixed(2));
-    const taxAmount = new Prisma.Decimal(
-      (subtotalNum * (taxRate / 100)).toFixed(2),
-    );
-    const total = new Prisma.Decimal(
-      (subtotalNum + subtotalNum * (taxRate / 100)).toFixed(2),
-    );
+    // Exclusive: line amounts are net and VAT is added on top.
+    // Inclusive: line amounts already contain VAT, which is backed out so
+    // VAT is never charged twice. subtotal is always the net service amount.
+    const vat = computeVat(subtotalNum, taxRate, vatInclusive);
+    const subtotal = new Prisma.Decimal(vat.net.toFixed(2));
+    const taxAmount = new Prisma.Decimal(vat.vat.toFixed(2));
+    const total = new Prisma.Decimal(vat.gross.toFixed(2));
 
     return { subtotal, taxAmount, total, lineItemsWithAmounts };
   }

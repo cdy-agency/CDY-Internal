@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '@/lib/api';
-import { usePayrollRun, useMarkPayrollItemPaid } from '@/hooks/usePayroll';
+import { usePayrollRun, useMarkPayrollItemPaid, type PayrollLineItemWithAdvance } from '@/hooks/usePayroll';
 import { useFinanceSettings } from '@/hooks/useSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,7 +17,7 @@ import { formatMonthKey } from '@/lib/reportDates';
 import { PayrollStatus, PayrollLineItemPaymentStatus } from '@cdy/shared';
 import { useCanWrite } from '@/hooks/usePermission';
 import { PermissionGate } from '@/components/PermissionGate';
-import type { ApiResponse, PayrollLineItem, UserProfile } from '@cdy/shared';
+import type { ApiResponse, UserProfile } from '@cdy/shared';
 
 function AdjustModal({
   item,
@@ -26,7 +26,7 @@ function AdjustModal({
   onClose,
   onSaved,
 }: {
-  item: PayrollLineItem;
+  item: PayrollLineItemWithAdvance;
   runId: string;
   taxRate: number;
   onClose: () => void;
@@ -38,6 +38,9 @@ function AdjustModal({
   const [otherDeductions, setOtherDeductions] = useState(
     String(item.otherDeductions),
   );
+  const [advanceRecovery, setAdvanceRecovery] = useState(
+    String(item.advanceRecovery ?? 0),
+  );
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState(item.notes ?? '');
   const [saving, setSaving] = useState(false);
@@ -46,13 +49,22 @@ function AdjustModal({
   const comm = parseFloat(commission) || 0;
   const bon = parseFloat(bonus) || 0;
   const other = parseFloat(otherDeductions) || 0;
+  const advance = parseFloat(advanceRecovery) || 0;
   const gross = base + comm + bon;
   const tax = gross * (taxRate / 100);
-  const net = gross - tax - other;
+  const net = gross - tax - other - advance;
 
   async function save(): Promise<void> {
     if (!reason.trim()) {
       toast.error('Reason is required');
+      return;
+    }
+    if (advance < 0) {
+      toast.error('Advance recovery cannot be negative');
+      return;
+    }
+    if (net < 0) {
+      toast.error('Deductions exceed gross pay');
       return;
     }
     setSaving(true);
@@ -62,6 +74,7 @@ function AdjustModal({
         commission: comm,
         bonus: bon,
         otherDeductions: other,
+        advanceRecovery: advance,
         reason,
         notes: notes || undefined,
       });
@@ -119,6 +132,26 @@ function AdjustModal({
             />
           </label>
           <label className="block text-sm text-cdy-muted">
+            Advance recovery
+            <Input
+              type="number"
+              min={0}
+              value={advanceRecovery}
+              onChange={(e) => setAdvanceRecovery(e.target.value)}
+              className="mt-1"
+            />
+            <span className="mt-1 block text-xs">
+              Salary advance recovered from this payslip. Cannot exceed the
+              employee&apos;s outstanding advances.{' '}
+              <Link
+                href={`/finance/payroll/advances`}
+                className="text-cdy-red hover:underline"
+              >
+                View advances
+              </Link>
+            </span>
+          </label>
+          <label className="block text-sm text-cdy-muted">
             Reason (required)
             <Input
               value={reason}
@@ -143,6 +176,18 @@ function AdjustModal({
             Tax ({taxRate}%):{' '}
             <span className="text-cdy-red">−{formatCurrency(tax)}</span>
           </p>
+          {other > 0 && (
+            <p className="text-cdy-muted">
+              Other deductions:{' '}
+              <span className="text-cdy-red">−{formatCurrency(other)}</span>
+            </p>
+          )}
+          {advance > 0 && (
+            <p className="text-cdy-muted">
+              Advance recovery:{' '}
+              <span className="text-cdy-red">−{formatCurrency(advance)}</span>
+            </p>
+          )}
           <p className="font-medium text-cdy-white">
             Net Pay: {formatCurrency(net)}
           </p>
@@ -171,7 +216,7 @@ export default function PayrollDetailPage(): JSX.Element {
   const { data: settings } = useFinanceSettings();
   const markPaidMutation = useMarkPayrollItemPaid(id);
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [adjustItem, setAdjustItem] = useState<PayrollLineItem | null>(null);
+  const [adjustItem, setAdjustItem] = useState<PayrollLineItemWithAdvance | null>(null);
   const [processing, setProcessing] = useState(false);
   const [locking, setLocking] = useState(false);
   const [confirmProcess, setConfirmProcess] = useState(false);
@@ -227,6 +272,11 @@ export default function PayrollDetailPage(): JSX.Element {
   const allPayslipsSent =
     run.status !== PayrollStatus.DRAFT &&
     run.lineItems.every((i) => i.payslipSent);
+
+  const totalAdvanceRecovery = (run.lineItems as PayrollLineItemWithAdvance[]).reduce(
+    (s, i) => s + (i.advanceRecovery ?? 0),
+    0,
+  );
 
   return (
     <div className="space-y-6">
@@ -289,10 +339,11 @@ export default function PayrollDetailPage(): JSX.Element {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {[
           { label: 'Total Gross', value: run.totalGross },
-          { label: 'Total Deductions', value: run.totalDeductions },
+          { label: 'Total Deductions (incl. advances)', value: run.totalDeductions },
+          { label: 'Advance Recovery', value: totalAdvanceRecovery },
           { label: 'Total Net', value: run.totalNet },
           { label: 'Employees', value: run.lineItems.length },
         ].map((card) => (
@@ -329,7 +380,7 @@ export default function PayrollDetailPage(): JSX.Element {
       )}
 
       <div className="overflow-x-auto rounded-lg border border-cdy-navy-border bg-cdy-navy-light">
-        <table className="w-full min-w-[640px] text-sm">
+        <table className="w-full min-w-[900px] text-sm">
           <thead>
             <tr className="border-b border-cdy-navy-border text-left text-cdy-muted">
               <th className="px-4 py-3 font-medium">Employee</th>
@@ -338,13 +389,15 @@ export default function PayrollDetailPage(): JSX.Element {
               <th className="px-4 py-3 font-medium text-right">Bonus</th>
               <th className="px-4 py-3 font-medium text-right">Gross</th>
               <th className="px-4 py-3 font-medium text-right">Tax</th>
+              <th className="px-4 py-3 font-medium text-right">Other ded.</th>
+              <th className="px-4 py-3 font-medium text-right">Advance recovery</th>
               <th className="px-4 py-3 font-medium text-right">Net</th>
               <th className="px-4 py-3 font-medium">Payment</th>
               <th className="px-4 py-3 font-medium">Action</th>
             </tr>
           </thead>
           <tbody>
-            {run.lineItems.map((item) => {
+            {(run.lineItems as PayrollLineItemWithAdvance[]).map((item) => {
               const isPaid = item.paymentStatus === PayrollLineItemPaymentStatus.PAID;
               return (
                 <tr key={item.id} className="border-b border-cdy-navy-border/50">
@@ -366,6 +419,12 @@ export default function PayrollDetailPage(): JSX.Element {
                   </td>
                   <td className="px-4 py-3 text-right text-cdy-red">
                     −{formatCurrency(item.taxDeduction)}
+                  </td>
+                  <td className="px-4 py-3 text-right text-cdy-red">
+                    {item.otherDeductions > 0 ? `−${formatCurrency(item.otherDeductions)}` : <span className="text-cdy-muted">—</span>}
+                  </td>
+                  <td className="px-4 py-3 text-right text-cdy-red">
+                    {(item.advanceRecovery ?? 0) > 0 ? `−${formatCurrency(item.advanceRecovery ?? 0)}` : <span className="text-cdy-muted">—</span>}
                   </td>
                   <td className="px-4 py-3 text-right font-medium text-cdy-white">
                     {formatCurrency(item.netPay)}
@@ -428,6 +487,14 @@ export default function PayrollDetailPage(): JSX.Element {
         </table>
       </div>
 
+      <p className="text-xs text-cdy-muted">
+        Net = Gross − tax − other deductions − advance recovery. Advance recoveries
+        reduce the staff advances receivable; they are not income or expense.{' '}
+        <Link href="/finance/payroll/advances" className="text-cdy-red hover:underline">
+          Salary advances →
+        </Link>
+      </p>
+
       {run.expenses && run.expenses.length > 0 && (
         <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4">
           <p className="mb-3 text-xs font-medium uppercase tracking-wide text-cdy-muted">
@@ -459,7 +526,7 @@ export default function PayrollDetailPage(): JSX.Element {
           taxRate={taxRate}
           onClose={() => setAdjustItem(null)}
           onSaved={() =>
-            void queryClient.invalidateQueries({ queryKey: ['payroll', 'run', id] })
+            void queryClient.invalidateQueries({ queryKey: ['payroll'] })
           }
         />
       )}

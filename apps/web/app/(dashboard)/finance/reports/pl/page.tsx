@@ -1,254 +1,332 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import toast from 'react-hot-toast';
-import { usePlReport } from '@/hooks/useReports';
-import { useVentureLookup } from '@/hooks/useVentures';
-import { ReportFilterBar } from '@/components/finance/reports/ReportFilterBar';
-import { ReportTable, type ReportSection } from '@/components/finance/reports/ReportTable';
-import { EmptyReport } from '@/components/finance/reports/EmptyReport';
+import { Printer } from 'lucide-react';
+import { useLedgerProfitAndLoss, type LineGroup } from '@/hooks/useAccounting';
 import { InvoiceTableSkeleton } from '@/components/finance/skeletons/InvoiceTableSkeleton';
-import {
-  buildPlPresets,
-  SERVICE_TYPE_OPTIONS,
-  serviceTypeLabel,
-} from '@/lib/reportDates';
-import { downloadReportPdf } from '@/lib/reportPdf';
-import { ExpenseCategory } from '@cdy/shared';
+import { EmptyReport } from '@/components/finance/reports/EmptyReport';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { buildPlPresets } from '@/lib/reportDates';
+import { formatCurrency, cn } from '@/lib/utils';
 import { FeatureReadGate } from '@/components/FeatureReadGate';
 
 const presets = buildPlPresets();
 
-function categoryLabel(cat: ExpenseCategory): string {
-  return cat.charAt(0) + cat.slice(1).toLowerCase();
+function changePct(current: number, previous: number): number | null {
+  if (previous === 0) return current === 0 ? 0 : null;
+  return Number((((current - previous) / Math.abs(previous)) * 100).toFixed(1));
+}
+
+function Change({
+  current,
+  previous,
+  higherIsBetter = true,
+}: {
+  current: number;
+  previous: number;
+  higherIsBetter?: boolean;
+}): JSX.Element {
+  const pct = changePct(current, previous);
+  if (pct === null) return <span className="text-cdy-muted">new</span>;
+  if (pct === 0) return <span className="text-cdy-muted">0%</span>;
+  const good = higherIsBetter ? pct > 0 : pct < 0;
+  return (
+    <span className={good ? 'text-[var(--cdy-success)]' : 'text-[var(--cdy-danger)]'}>
+      {pct > 0 ? '↑' : '↓'} {Math.abs(pct)}%
+    </span>
+  );
+}
+
+interface TableRow {
+  label: string;
+  current: number;
+  previous?: number;
+  kind: 'line' | 'subtotal' | 'total' | 'highlight';
+  higherIsBetter?: boolean;
+}
+
+function groupRows(title: string, group: LineGroup, showWhenEmpty = false): TableRow[] {
+  if (group.lines.length === 0 && !showWhenEmpty) return [];
+  return [
+    ...group.lines.map<TableRow>((l) => ({ label: l.label, current: l.amount, kind: 'line' })),
+    { label: title, current: group.total, kind: 'subtotal' },
+  ];
 }
 
 export default function ProfitAndLossPage(): JSX.Element {
-  const [activePreset, setActivePreset] = useState('this-month');
+  const [activePreset, setActivePreset] = useState(presets[0].id);
   const [from, setFrom] = useState(presets[0].from);
   const [to, setTo] = useState(presets[0].to);
-  const [serviceType, setServiceType] = useState('all');
-  const [ventureView, setVentureView] = useState('cdy-main');
-  const [pdfLoading, setPdfLoading] = useState(false);
+  const { data, isLoading, isError, refetch } = useLedgerProfitAndLoss({ from, to });
 
-  const { data: ventures } = useVentureLookup();
-
-  const filters = {
-    from,
-    to,
-    serviceType: serviceType === 'all' ? undefined : serviceType,
-    ventureId: ventureView === 'cdy-main' ? undefined : ventureView,
-  };
-
-  const { data, isLoading, isError } = usePlReport(filters);
-
-  function handlePreset(preset: (typeof presets)[0]): void {
-    setActivePreset(preset.id);
-    setFrom(preset.from);
-    setTo(preset.to);
-  }
-
-  async function handleDownload(): Promise<void> {
-    setPdfLoading(true);
-    try {
-      await downloadReportPdf(
-        '/reports/pl/pdf',
-        `CDY-PL-Report-${format(new Date(), 'MMM-yyyy')}.pdf`,
-        filters,
-      );
-    } catch {
-      toast.error('Failed to download PDF');
-    } finally {
-      setPdfLoading(false);
-    }
-  }
-
-  const sections: ReportSection[] = data
+  const sections: { title: string; rows: TableRow[] }[] = data
     ? [
         {
-          title: 'Revenue',
+          title: 'Revenue (by income category)',
           rows: [
-            ...data.revenue.byServiceType.map((r) => ({
-              label: serviceTypeLabel(r.serviceType),
-              current: r.amount,
-              previous:
-                data.previousPeriod.revenueByServiceType.find(
-                  (p) => p.serviceType === r.serviceType,
-                )?.amount ?? 0,
+            ...data.revenue.lines.map<TableRow>((l) => ({
+              label: l.label,
+              current: l.amount,
+              kind: 'line',
             })),
             {
               label: 'TOTAL REVENUE',
               current: data.revenue.total,
-              previous: data.previousPeriod.totalRevenue,
-              isTotal: true,
+              previous: data.comparison.revenue,
+              kind: 'total',
             },
           ],
         },
         {
-          title: 'Cost of Services',
+          title: 'Expenses',
           rows: [
-            ...data.costOfServices.byCategory.map((r) => ({
-              label: categoryLabel(r.category),
-              current: r.amount,
-              previous:
-                data.previousPeriod.cogsByCategory.find(
-                  (p) => p.category === r.category,
-                )?.amount ?? 0,
-            })),
+            ...groupRows('Payroll & staff costs', data.expenses.payroll),
+            ...groupRows('Operating expenses', data.expenses.operating),
+            ...groupRows('Depreciation', data.expenses.depreciation),
+            ...groupRows('Bad debts', data.expenses.badDebts),
             {
-              label: 'TOTAL COGS',
-              current: data.costOfServices.total,
-              previous: data.previousPeriod.totalCOGS,
-              isTotal: true,
+              label: 'TOTAL EXPENSES',
+              current: data.expenses.total,
+              previous: data.comparison.expenses,
+              kind: 'total',
+              higherIsBetter: false,
             },
-            {
-              label: 'GROSS PROFIT',
-              current: data.grossProfit,
-              previous: data.previousPeriod.grossProfit,
-              isHighlight: true,
-            },
-            {
-              label: 'GROSS MARGIN',
-              current: data.grossMargin,
-              previous: data.previousPeriod.grossMargin,
-              isPercent: true,
-            },
+            { label: 'OPERATING PROFIT', current: data.operatingProfit, kind: 'highlight' },
           ],
         },
         {
-          title: 'Operating Expenses',
-          rows: (() => {
-            const staffCategories = [ExpenseCategory.STAFF, ExpenseCategory.COMMISSION];
-            const staffRows = data.operatingExpenses.byCategory.filter((r) =>
-              staffCategories.includes(r.category),
-            );
-            const otherRows = data.operatingExpenses.byCategory.filter(
-              (r) => !staffCategories.includes(r.category),
-            );
-            const staffTotal = staffRows.reduce((s, r) => s + r.amount, 0);
-            const prevStaffRows = data.previousPeriod.opexByCategory.filter((r) =>
-              staffCategories.includes(r.category),
-            );
-            const prevStaffTotal = prevStaffRows.reduce((s, r) => s + r.amount, 0);
-
-            const rows = [];
-
-            if (staffRows.length > 0) {
-              rows.push(
-                ...staffRows.map((r) => ({
-                  label: `  ${categoryLabel(r.category)}`,
-                  current: r.amount,
-                  previous:
-                    data.previousPeriod.opexByCategory.find((p) => p.category === r.category)
-                      ?.amount ?? 0,
-                })),
-                {
-                  label: 'STAFF COSTS',
-                  current: staffTotal,
-                  previous: prevStaffTotal,
-                  isTotal: true,
-                },
-              );
-            }
-
-            rows.push(
-              ...otherRows.map((r) => ({
-                label: categoryLabel(r.category),
-                current: r.amount,
-                previous:
-                  data.previousPeriod.opexByCategory.find((p) => p.category === r.category)
-                    ?.amount ?? 0,
-              })),
-              {
-                label: 'TOTAL OPEX',
-                current: data.operatingExpenses.total,
-                previous: data.previousPeriod.totalOpex,
-                isTotal: true,
-              },
-              {
-                label: 'NET PROFIT',
-                current: data.netProfit,
-                previous: data.previousPeriod.netProfit,
-                isHighlight: true,
-              },
-              {
-                label: 'NET MARGIN',
-                current: data.netMargin,
-                previous: data.previousPeriod.netMargin,
-                isPercent: true,
-              },
-            );
-
-            return rows;
-          })(),
+          title: 'Other income',
+          rows: [
+            ...data.otherIncome.lines.map<TableRow>((l) => ({
+              label: l.label,
+              current: l.amount,
+              kind: 'line',
+            })),
+            { label: 'Total other income', current: data.otherIncome.total, kind: 'subtotal' },
+            {
+              label: 'NET PROFIT',
+              current: data.netProfit,
+              previous: data.comparison.netProfit,
+              kind: 'highlight',
+            },
+          ],
         },
       ]
     : [];
 
-  const isEmpty = data && data.revenue.total === 0 && data.costOfServices.total === 0;
+  const isEmpty =
+    !!data &&
+    data.revenue.total === 0 &&
+    data.expenses.total === 0 &&
+    data.otherIncome.total === 0 &&
+    data.comparison.revenue === 0 &&
+    data.comparison.expenses === 0;
 
   return (
     <FeatureReadGate feature="finance.reports" featureName="Financial Reports">
-    <div className="space-y-4">
-      <nav className="text-sm text-cdy-muted">
-        <Link href="/finance" className="hover:text-cdy-white">Finance</Link>
-        <span className="mx-2">/</span>
-        <Link href="/finance/reports" className="hover:text-cdy-white">Reports</Link>
-        <span className="mx-2">/</span>
-        <span className="text-cdy-white">Profit & Loss</span>
-      </nav>
+      <div className="space-y-4">
+        <nav className="text-sm text-cdy-muted">
+          <Link href="/finance" className="hover:text-cdy-white">Finance</Link>
+          <span className="mx-2">/</span>
+          <Link href="/finance/reports" className="hover:text-cdy-white">Reports</Link>
+          <span className="mx-2">/</span>
+          <span className="text-cdy-white">Profit & Loss</span>
+        </nav>
 
-      <ReportFilterBar
-        presets={presets}
-        activePreset={activePreset}
-        from={from}
-        to={to}
-        onPresetChange={handlePreset}
-        onCustomChange={(f, t) => {
-          setActivePreset('custom');
-          setFrom(f);
-          setTo(t);
-        }}
-        onDownloadPdf={handleDownload}
-        pdfLoading={pdfLoading}
-      >
-        <select
-          value={ventureView}
-          onChange={(e) => setVentureView(e.target.value)}
-          className="h-10 rounded-md border border-cdy-navy-border bg-cdy-navy px-3 text-sm text-cdy-white"
-        >
-          <option value="cdy-main">CDY Main</option>
-          <option value="all">All ventures</option>
-          {ventures?.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={serviceType}
-          onChange={(e) => setServiceType(e.target.value)}
-          className="h-10 rounded-md border border-cdy-navy-border bg-cdy-navy px-3 text-sm text-cdy-white"
-        >
-          {SERVICE_TYPE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </ReportFilterBar>
-
-      {isLoading && <InvoiceTableSkeleton />}
-      {isError && (
-        <div className="rounded-lg border border-[var(--cdy-danger)]/30 bg-[var(--cdy-danger)]/10 px-4 py-3 text-sm text-[var(--cdy-danger)]">
-          Failed to load report
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {presets
+              .filter((p) => p.id !== 'custom')
+              .map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setActivePreset(preset.id);
+                    setFrom(preset.from);
+                    setTo(preset.to);
+                  }}
+                  className={cn(
+                    'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                    activePreset === preset.id
+                      ? 'border-cdy-red bg-cdy-red-light text-cdy-red'
+                      : 'border-cdy-navy-border text-cdy-muted hover:text-cdy-white',
+                  )}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            <Input
+              type="date"
+              className="w-40"
+              value={from}
+              onChange={(e) => {
+                setActivePreset('custom');
+                setFrom(e.target.value);
+              }}
+            />
+            <span className="text-cdy-muted">—</span>
+            <Input
+              type="date"
+              className="w-40"
+              value={to}
+              onChange={(e) => {
+                setActivePreset('custom');
+                setTo(e.target.value);
+              }}
+            />
+          </div>
+          <Button variant="outline" onClick={() => window.print()}>
+            <Printer className="h-4 w-4" />
+            Print
+          </Button>
         </div>
-      )}
-      {!isLoading && isEmpty && <EmptyReport />}
-      {!isLoading && data && !isEmpty && <ReportTable sections={sections} />}
-    </div>
+
+        {isLoading && <InvoiceTableSkeleton />}
+        {isError && (
+          <div className="flex items-center justify-between rounded-lg border border-[var(--cdy-danger)]/30 bg-[var(--cdy-danger)]/10 px-4 py-3">
+            <p className="text-sm text-[var(--cdy-danger)]">Failed to load report</p>
+            <button
+              onClick={() => void refetch()}
+              className="text-sm text-cdy-muted underline hover:text-cdy-white"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {!isLoading && isEmpty && <EmptyReport />}
+
+        {data && !isEmpty && (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                { label: 'Revenue', value: data.revenue.total, prev: data.comparison.revenue, better: true },
+                { label: 'Expenses', value: data.expenses.total, prev: data.comparison.expenses, better: false },
+                { label: 'Net profit', value: data.netProfit, prev: data.comparison.netProfit, better: true },
+              ].map((c) => (
+                <div key={c.label} className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4">
+                  <p className="text-xs text-cdy-muted">{c.label}</p>
+                  <p
+                    className={cn(
+                      'mt-1 font-mono text-xl font-semibold',
+                      c.value < 0 ? 'text-orange-400' : 'text-cdy-white',
+                    )}
+                  >
+                    {formatCurrency(c.value)}
+                  </p>
+                  <p className="mt-1 text-xs text-cdy-muted">
+                    Prev: {formatCurrency(c.prev)} ·{' '}
+                    <Change current={c.value} previous={c.prev} higherIsBetter={c.better} />
+                  </p>
+                </div>
+              ))}
+              <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4">
+                <p className="text-xs text-cdy-muted">Net margin</p>
+                <p className="mt-1 font-mono text-xl font-semibold text-cdy-white">
+                  {data.netMargin.toFixed(1)}%
+                </p>
+                <p className="mt-1 text-xs text-cdy-muted">Net profit ÷ revenue</p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-cdy-navy-border">
+              <table className="w-full min-w-[560px] text-sm">
+                <thead>
+                  <tr className="border-b border-cdy-navy-border bg-cdy-navy-light text-left text-cdy-muted">
+                    <th className="px-4 py-3 font-medium" />
+                    <th className="px-4 py-3 text-right font-medium">
+                      {format(new Date(data.period.from), 'MMM d')} –{' '}
+                      {format(new Date(data.period.to), 'MMM d, yyyy')}
+                    </th>
+                    <th className="px-4 py-3 text-right font-medium">
+                      Previous ({format(new Date(data.previousPeriod.from), 'MMM d')} –{' '}
+                      {format(new Date(data.previousPeriod.to), 'MMM d, yyyy')})
+                    </th>
+                    <th className="px-4 py-3 text-right font-medium">Change</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sections.map((section) => (
+                    <Fragment key={section.title}>
+                      <tr>
+                        <td
+                          colSpan={4}
+                          className="px-4 pb-1 pt-4 text-xs font-semibold uppercase tracking-wider text-cdy-muted"
+                        >
+                          {section.title}
+                        </td>
+                      </tr>
+                      {section.rows.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="px-8 py-2 text-xs text-cdy-dim">
+                            None in this period
+                          </td>
+                        </tr>
+                      )}
+                      {section.rows.map((row, i) => (
+                        <tr
+                          key={`${section.title}-${row.label}-${i}`}
+                          className={cn(
+                            'border-b border-cdy-navy-border/50',
+                            row.kind === 'total' && 'bg-cdy-navy font-medium',
+                            row.kind === 'highlight' &&
+                              'border-l-2 border-l-cdy-red bg-cdy-navy-border/30 font-semibold',
+                          )}
+                        >
+                          <td
+                            className={cn(
+                              'px-4 py-2.5 text-cdy-white',
+                              row.kind === 'line' && 'pl-10 text-cdy-muted',
+                              row.kind === 'subtotal' && 'pl-6',
+                            )}
+                          >
+                            {row.label}
+                          </td>
+                          <td
+                            className={cn(
+                              'px-4 py-2.5 text-right font-mono text-cdy-white',
+                              row.kind === 'line' && 'text-cdy-muted',
+                              row.kind === 'highlight' &&
+                                (row.current >= 0
+                                  ? 'text-[var(--cdy-success)]'
+                                  : 'text-[var(--cdy-danger)]'),
+                            )}
+                          >
+                            {formatCurrency(row.current)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-cdy-muted">
+                            {row.previous !== undefined ? formatCurrency(row.previous) : ''}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            {row.previous !== undefined && (
+                              <Change
+                                current={row.current}
+                                previous={row.previous}
+                                higherIsBetter={row.higherIsBetter ?? true}
+                              />
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {data.notes.length > 0 && (
+              <ul className="list-disc space-y-1 pl-5 text-xs text-cdy-dim">
+                {data.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
     </FeatureReadGate>
   );
 }

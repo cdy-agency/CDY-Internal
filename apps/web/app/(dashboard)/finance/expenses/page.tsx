@@ -9,7 +9,11 @@ import api from '@/lib/api';
 import { useExpenses } from '@/hooks/useExpenses';
 import { useVentureLookup } from '@/hooks/useVentures';
 import { ExpenseDrawer } from '@/components/finance/expenses/ExpenseDrawer';
-import { ExpenseCategoryBadge, EXPENSE_CATEGORIES } from '@/components/finance/expenses/ExpenseCategoryBadge';
+import {
+  ExpenseCategoryBadge,
+  ExpenseClassificationBadge,
+  EXPENSE_CATEGORIES,
+} from '@/components/finance/expenses/ExpenseCategoryBadge';
 import { InvoiceTableSkeleton } from '@/components/finance/skeletons/InvoiceTableSkeleton';
 import { EmptyState } from '@/components/finance/EmptyState';
 import { Button } from '@/components/ui/button';
@@ -180,7 +184,7 @@ export default function ExpensesPage(): JSX.Element {
                 <tr className="border-b border-cdy-navy-border bg-cdy-navy-light text-left text-cdy-muted">
                   <th className="px-4 py-3 font-medium">Date</th>
                   <th className="px-4 py-3 font-medium">Vendor</th>
-                  <th className="px-4 py-3 font-medium">Category</th>
+                  <th className="px-4 py-3 font-medium">Category / Type</th>
                   <th className="px-4 py-3 font-medium text-right">Amount</th>
                   <th className="px-4 py-3 font-medium">Project</th>
                   <th className="px-4 py-3 font-medium text-center">Receipt</th>
@@ -217,7 +221,15 @@ export default function ExpensesPage(): JSX.Element {
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <ExpenseCategoryBadge category={expense.category} />
+                      <div className="flex flex-col items-start gap-1">
+                        <ExpenseCategoryBadge category={expense.category} />
+                        <ExpenseClassificationBadge
+                          classification={
+                            (expense as ExpenseRecord & { classification?: string | null })
+                              .classification
+                          }
+                        />
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right font-medium text-cdy-white">
                       {formatCurrency(expense.amount, expense.currency)}

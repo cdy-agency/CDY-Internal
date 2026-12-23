@@ -68,6 +68,10 @@ export class ClientsService {
         serviceValue: dto.serviceValue,
         serviceCurrency: dto.serviceCurrency ?? 'RWF',
         ventureId: dto.ventureId ?? null,
+        vatApplicable: dto.vatApplicable ?? false,
+        vatRate: dto.vatRate ?? 18,
+        vatPricing: dto.vatPricing ?? 'EXCLUSIVE',
+        taxId: dto.taxId ?? null,
         createdBy: userId,
       },
     });

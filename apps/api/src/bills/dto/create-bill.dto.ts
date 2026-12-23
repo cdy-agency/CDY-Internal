@@ -6,6 +6,7 @@ import {
   IsDateString,
   IsOptional,
   IsEnum,
+  IsBoolean,
 } from 'class-validator';
 import { PaymentMethod } from '@prisma/client';
 
@@ -32,11 +33,31 @@ export class CreateBillDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  /** Input VAT included in `amount` (from the supplier's VAT invoice). */
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  vatAmount?: number;
+
+  /** True only with a valid VAT (EBM) invoice on file — makes the VAT recoverable. */
+  @IsBoolean()
+  @IsOptional()
+  vatEligible?: boolean;
+
+  @IsString()
+  @IsOptional()
+  supplierInvoiceNumber?: string;
 }
 
 export class PayBillDto {
   @IsDateString()
   paidAt!: string;
+
+  /** Company account the bill was paid from. */
+  @IsString()
+  @IsOptional()
+  accountId?: string;
 
   @IsEnum(PaymentMethod)
   method!: PaymentMethod;

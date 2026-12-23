@@ -16,6 +16,48 @@ import { InvoiceStatus } from '@cdy/shared';
 import { ClientSearch } from '@/components/crm/ClientSearch';
 import { AddClientDrawer } from '@/components/crm/clients/AddClientDrawer';
 import { useProjectLookup } from '@/hooks/useProjects';
+import {
+  INCOME_CATEGORIES,
+  isRevenueIncomeCategory,
+} from '@/components/finance/directIncome/incomeCategories';
+
+/** Rwanda standard VAT rate. */
+const DEFAULT_VAT_RATE = 18;
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** Same maths as the API (apps/api/src/common/vat.util.ts computeVat). */
+function computeVat(
+  amount: number,
+  ratePercent: number,
+  inclusive: boolean,
+): { net: number; vat: number; gross: number } {
+  const rate = Number(ratePercent) || 0;
+  const value = Number(amount) || 0;
+  if (rate <= 0) return { net: round2(value), vat: 0, gross: round2(value) };
+  if (inclusive) {
+    const gross = round2(value);
+    const net = round2(gross / (1 + rate / 100));
+    return { net, vat: round2(gross - net), gross };
+  }
+  const net = round2(value);
+  const vat = round2((net * rate) / 100);
+  return { net, vat, gross: round2(net + vat) };
+}
+
+/** VAT configuration fields on GET /crm/clients/:id. */
+interface ClientVatConfig {
+  vatApplicable?: boolean | null;
+  vatRate?: number | string | null;
+  vatPricing?: 'EXCLUSIVE' | 'INCLUSIVE' | null;
+  taxId?: string | null;
+}
+
+/** Invoice fields returned by the API that @cdy/shared does not type yet. */
+interface InvoiceVatFields {
+  vatInclusive?: boolean | null;
+  incomeCategory?: string | null;
+}
 
 const lineItemSchema = z.object({
   description: z.string().min(1, 'Description is required'),
@@ -29,6 +71,8 @@ const invoiceSchema = z.object({
   currency: z.string().default('RWF'),
   dueDate: z.string().min(1, 'Due date is required'),
   taxRate: z.coerce.number().min(0).max(100).default(0),
+  vatInclusive: z.boolean().default(false),
+  incomeCategory: z.string().optional(),
   notes: z.string().optional(),
   lineItems: z.array(lineItemSchema).min(1, 'At least one line item is required'),
 });
@@ -55,6 +99,14 @@ export function InvoiceDrawer({
   const [selectedClient, setSelectedClient] = useState<ClientSearchResult | null>(null);
   const [createClientOpen, setCreateClientOpen] = useState(false);
   const [createClientName, setCreateClientName] = useState('');
+  /** 'loading' while fetching the client's VAT config, 'client' when applied,
+   *  'unavailable' when it could not be read (the API then applies it itself). */
+  const [clientVatState, setClientVatState] = useState<
+    'none' | 'loading' | 'client' | 'unavailable'
+  >('none');
+  const [clientVatLabel, setClientVatLabel] = useState('');
+  /** User edited the VAT rate / pricing after the client defaults were applied. */
+  const [vatTouched, setVatTouched] = useState(false);
 
   const isEdit = Boolean(invoice);
   const isReadOnly = isEdit && invoice?.status !== InvoiceStatus.DRAFT;
@@ -77,6 +129,8 @@ export function InvoiceDrawer({
       currency: 'RWF',
       dueDate: '',
       taxRate: 0,
+      vatInclusive: false,
+      incomeCategory: '',
       notes: '',
       lineItems: [{ description: '', quantity: 1, unitPrice: 0 }],
     },
@@ -90,6 +144,40 @@ export function InvoiceDrawer({
   const watchedItems = watch('lineItems');
   const watchedTaxRate = watch('taxRate') ?? 0;
   const watchedCurrency = watch('currency') ?? 'RWF';
+  const watchedInclusive = Boolean(watch('vatInclusive'));
+
+  /** Pre-fill VAT from the selected client's configuration. */
+  async function applyClientVat(clientId: string): Promise<void> {
+    if (!clientId) {
+      setClientVatState('none');
+      setClientVatLabel('');
+      return;
+    }
+    setClientVatState('loading');
+    try {
+      const res = await api.get<ApiResponse<ClientVatConfig>>(`/crm/clients/${clientId}`, {
+        skipErrorToast: true,
+      });
+      const c = res.data.data;
+      const applicable = Boolean(c.vatApplicable);
+      const rate = applicable ? Number(c.vatRate ?? DEFAULT_VAT_RATE) : 0;
+      const inclusive = applicable && c.vatPricing === 'INCLUSIVE';
+      setValue('taxRate', rate, { shouldValidate: true });
+      setValue('vatInclusive', inclusive);
+      setVatTouched(false);
+      setClientVatState('client');
+      setClientVatLabel(
+        applicable
+          ? `Client pays VAT at ${rate}% (${inclusive ? 'prices include VAT' : 'VAT added on top'})`
+          : 'Client is not VAT-registered — no VAT charged',
+      );
+    } catch {
+      // No crm.clients read permission or network issue: leave the rate alone;
+      // the API applies the client's VAT config when no rate is sent.
+      setClientVatState('unavailable');
+      setClientVatLabel('');
+    }
+  }
 
   useEffect(() => {
     if (open && invoice) {
@@ -99,6 +187,8 @@ export function InvoiceDrawer({
         currency: invoice.currency,
         dueDate: invoice.dueDate.split('T')[0],
         taxRate: invoice.taxRate,
+        vatInclusive: Boolean((invoice as InvoiceVatFields).vatInclusive),
+        incomeCategory: (invoice as InvoiceVatFields).incomeCategory ?? '',
         notes: invoice.notes ?? '',
         lineItems: invoice.lineItems.map((item) => ({
           description: item.description,
@@ -113,6 +203,9 @@ export function InvoiceDrawer({
         email: '',
         country: 'RW',
       });
+      setClientVatState('none');
+      setClientVatLabel('');
+      setVatTouched(true);
     } else if (open && !invoice) {
       reset({
         clientId: '',
@@ -120,19 +213,26 @@ export function InvoiceDrawer({
         currency: 'RWF',
         dueDate: '',
         taxRate: 0,
+        vatInclusive: false,
+        incomeCategory: '',
         notes: '',
         lineItems: [{ description: '', quantity: 1, unitPrice: 0 }],
       });
       setSelectedClient(null);
+      setClientVatState('none');
+      setClientVatLabel('');
+      setVatTouched(false);
     }
   }, [open, invoice, reset]);
 
-  const subtotal = watchedItems.reduce(
-    (sum, item) => sum + (item.quantity || 0) * (item.unitPrice || 0),
+  const lineTotal = watchedItems.reduce(
+    (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0),
     0,
   );
-  const taxAmount = subtotal * (watchedTaxRate / 100);
-  const total = subtotal + taxAmount;
+  const vatBreakdown = computeVat(lineTotal, Number(watchedTaxRate) || 0, watchedInclusive);
+  const subtotal = vatBreakdown.net;
+  const taxAmount = vatBreakdown.vat;
+  const total = vatBreakdown.gross;
 
   const fmt = (value: number): string =>
     new Intl.NumberFormat('en-US', {
@@ -147,20 +247,39 @@ export function InvoiceDrawer({
     setSubmitAction(action);
     setStatusText('');
 
+    // Only fields CreateInvoiceDto / UpdateInvoiceDto declare.
+    const leaveVatToServer = !isEdit && clientVatState === 'unavailable' && !vatTouched;
+    const payload = {
+      clientId: data.clientId,
+      projectId: isEdit ? data.projectId : data.projectId || undefined,
+      currency: data.currency,
+      dueDate: data.dueDate,
+      notes: data.notes,
+      lineItems: data.lineItems.map((li) => ({
+        description: li.description,
+        quantity: Number(li.quantity),
+        unitPrice: Number(li.unitPrice),
+      })),
+      ...(leaveVatToServer
+        ? {}
+        : { taxRate: Number(data.taxRate) || 0, vatInclusive: Boolean(data.vatInclusive) }),
+      ...(data.incomeCategory ? { incomeCategory: data.incomeCategory } : {}),
+    };
+
     try {
       let savedInvoice: InvoiceRecord;
 
       if (isEdit && invoice) {
         const response = await api.patch<ApiResponse<InvoiceRecord>>(
           `/invoices/${invoice.id}`,
-          data,
+          payload,
         );
         savedInvoice = response.data.data;
         toast.success(`Invoice ${savedInvoice.invoiceNumber} updated`);
       } else {
         const response = await api.post<ApiResponse<InvoiceRecord>>(
           '/invoices',
-          data,
+          payload,
         );
         savedInvoice = response.data.data;
       }
@@ -176,6 +295,8 @@ export function InvoiceDrawer({
       }
 
       await queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      await queryClient.invalidateQueries({ queryKey: ['finance', 'summary'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
       if (savedInvoice.id) {
         await queryClient.invalidateQueries({ queryKey: ['invoice', savedInvoice.id] });
       }
@@ -255,6 +376,7 @@ export function InvoiceDrawer({
                   onChange={(client) => {
                     setSelectedClient(client);
                     setValue('clientId', client?.id ?? '', { shouldValidate: true });
+                    void applyClientVat(client?.id ?? '');
                   }}
                   onCreateClient={(name) => {
                     setCreateClientName(name);
@@ -315,17 +437,71 @@ export function InvoiceDrawer({
                 )}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="taxRate">Tax Rate %</Label>
+                <Label htmlFor="taxRate">VAT Rate %</Label>
                 <Input
                   id="taxRate"
                   type="number"
                   min={0}
                   max={100}
                   step={0.01}
-                  {...register('taxRate')}
-                  disabled={isReadOnly}
+                  {...register('taxRate', { onChange: () => setVatTouched(true) })}
+                  disabled={isReadOnly || clientVatState === 'loading'}
                 />
               </div>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-cdy-navy-border p-3">
+              <label className="flex items-center justify-between gap-3 text-sm text-cdy-white">
+                <span>
+                  Prices include VAT
+                  <span className="block text-xs text-cdy-muted">
+                    {watchedInclusive
+                      ? 'Line prices already contain VAT — it is backed out, not added.'
+                      : 'VAT is added on top of the line prices.'}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  {...register('vatInclusive', { onChange: () => setVatTouched(true) })}
+                  disabled={isReadOnly || clientVatState === 'loading'}
+                />
+              </label>
+              {clientVatState === 'loading' && (
+                <p className="flex items-center gap-1 text-xs text-cdy-muted">
+                  <Loader2 className="h-3 w-3 animate-spin" /> Loading client VAT settings…
+                </p>
+              )}
+              {clientVatState === 'client' && clientVatLabel && (
+                <p className="text-xs text-cdy-muted">
+                  {clientVatLabel}
+                  {vatTouched && ' · overridden for this invoice'}
+                </p>
+              )}
+              {clientVatState === 'unavailable' && (
+                <p className="text-xs text-cdy-muted">
+                  {vatTouched
+                    ? 'Using the VAT settings entered above.'
+                    : "Couldn't read the client's VAT settings — they will be applied automatically when saving unless you change the rate or pricing here."}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="incomeCategory">Income Category (optional)</Label>
+              <select
+                id="incomeCategory"
+                {...register('incomeCategory')}
+                disabled={isReadOnly}
+                className="flex h-10 w-full rounded-md border border-cdy-navy-border bg-cdy-navy px-3 text-sm text-cdy-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cdy-red"
+              >
+                <option value="">Automatic (from service type)</option>
+                {INCOME_CATEGORIES.filter((c) => isRevenueIncomeCategory(c.value)).map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="space-y-2">
@@ -414,14 +590,12 @@ export function InvoiceDrawer({
 
             <div className="space-y-1 border-t border-cdy-navy-border pt-4 text-right text-sm">
               <p className="text-cdy-muted">
-                Subtotal: <span className="text-cdy-white">{fmt(subtotal)}</span>
+                Net (excl. VAT): <span className="text-cdy-white">{fmt(subtotal)}</span>
               </p>
-              {watchedTaxRate > 0 && (
-                <p className="text-cdy-muted">
-                  Tax ({watchedTaxRate}%):{' '}
-                  <span className="text-cdy-white">{fmt(taxAmount)}</span>
-                </p>
-              )}
+              <p className="text-cdy-muted">
+                VAT ({Number(watchedTaxRate) || 0}%{watchedInclusive ? ', included' : ''}):{' '}
+                <span className="text-cdy-white">{fmt(taxAmount)}</span>
+              </p>
               <p className="text-lg font-bold text-cdy-white">
                 Total: {fmt(total)}
               </p>
@@ -475,6 +649,7 @@ export function InvoiceDrawer({
             country: 'RW',
           });
           setValue('clientId', clientId, { shouldValidate: true });
+          void applyClientVat(clientId);
         }}
       />
     </>

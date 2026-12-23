@@ -4,11 +4,13 @@ import { PayrollService } from './payroll.service';
 import { PayslipPdfService } from './payslip-pdf.service';
 import { PayslipEmailService } from './payslip-email.service';
 import { AuditModule } from '../audit/audit.module';
+import { SalaryAdvancesService } from './salary-advances.service';
+import { SalaryAdvancesController } from './salary-advances.controller';
 
 @Module({
   imports: [AuditModule],
-  controllers: [PayrollController],
-  providers: [PayrollService, PayslipPdfService, PayslipEmailService],
-  exports: [PayrollService],
+  controllers: [SalaryAdvancesController, PayrollController],
+  providers: [PayrollService, PayslipPdfService, PayslipEmailService, SalaryAdvancesService],
+  exports: [PayrollService, SalaryAdvancesService],
 })
 export class PayrollModule {}

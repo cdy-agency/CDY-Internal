@@ -9,6 +9,7 @@ import api from '@/lib/api';
 import { usePayments } from '@/hooks/usePayments';
 import { PaymentMethodBadge } from '@/components/finance/payments/PaymentMethodBadge';
 import { DirectIncomeDrawer } from '@/components/finance/directIncome/DirectIncomeDrawer';
+import { DirectIncomeList } from '@/components/finance/directIncome/DirectIncomeList';
 import type { DirectIncomeEntry } from '@/hooks/useVentures';
 import { InvoiceTableSkeleton } from '@/components/finance/skeletons/InvoiceTableSkeleton';
 import { EmptyState } from '@/components/finance/EmptyState';
@@ -47,6 +48,7 @@ export default function PaymentsPage(): JSX.Element {
   const [directIncomeOpen, setDirectIncomeOpen] = useState(false);
   const [editEntry, setEditEntry] = useState<DirectIncomeEntry | null>(null);
   const [editLoadingId, setEditLoadingId] = useState<string | null>(null);
+  const [view, setView] = useState<'all' | 'direct'>('all');
   const { data, isLoading, isError } = usePayments(filters);
 
   const hasFilters = filters.clientId || filters.dateFrom || filters.dateTo || filters.method;
@@ -76,6 +78,37 @@ export default function PaymentsPage(): JSX.Element {
         </PermissionGate>
       </div>
 
+      <div className="inline-flex rounded-lg border border-cdy-navy-border bg-cdy-navy p-1 text-sm">
+        {(
+          [
+            { key: 'all', label: 'All payments' },
+            { key: 'direct', label: 'Direct income by category' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setView(t.key)}
+            className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+              view === t.key ? 'bg-cdy-red text-white' : 'text-cdy-muted hover:text-cdy-white'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'direct' && (
+        <DirectIncomeList
+          onEdit={(entry) => {
+            setEditEntry(entry);
+            setDirectIncomeOpen(true);
+          }}
+        />
+      )}
+
+      {view === 'all' && (
+      <>
       {data && (
         <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg border border-cdy-navy-border bg-cdy-navy-light px-4 py-3 text-sm text-cdy-muted">
           <span>
@@ -291,6 +324,8 @@ export default function PaymentsPage(): JSX.Element {
             </div>
           </div>
         </>
+      )}
+      </>
       )}
 
       <DirectIncomeDrawer

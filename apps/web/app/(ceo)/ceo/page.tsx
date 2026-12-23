@@ -19,6 +19,7 @@ import type { ApiResponse, DataCutoffMeta } from '@cdy/shared';
 import { useFinanceSummary } from '@/hooks/useFinanceSummary';
 import { formatCurrency } from '@/lib/utils';
 import { DataCutoffToggle } from '@/components/ceo/DataCutoffToggle';
+import { CeoOverviewSection } from '@/components/ceo/CeoOverviewSection';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -317,6 +318,11 @@ export default function CeoDashboardPage() {
             </div>
           </SectionCard>
         )}
+
+        {/* Integrated overview — finance ledger, payroll and CRM for a period */}
+        <ErrorBoundary section="Integrated overview">
+          <CeoOverviewSection />
+        </ErrorBoundary>
 
         {/* Row 2 — Finance hero metrics */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:grid-cols-4">

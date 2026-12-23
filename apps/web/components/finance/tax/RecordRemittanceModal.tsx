@@ -11,6 +11,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { ApiResponse, TaxPaymentRecord } from '@cdy/shared';
 import type { AxiosError } from 'axios';
+import { CompanyAccountSelect } from '@/components/finance/accounts/CompanyAccountSelect';
+
+type TaxType = 'VAT' | 'PAYE' | 'OTHER';
+
+const TAX_TYPES: { value: TaxType; label: string; authority: string }[] = [
+  { value: 'VAT', label: 'VAT', authority: 'Rwanda Revenue Authority (RRA)' },
+  { value: 'PAYE', label: 'PAYE', authority: 'Rwanda Revenue Authority (RRA)' },
+  { value: 'OTHER', label: 'Other tax', authority: '' },
+];
 
 interface RecordRemittanceModalProps {
   open: boolean;
@@ -37,10 +46,14 @@ export function RecordRemittanceModal({
     format(endOfMonth(new Date()), 'yyyy-MM-dd'),
   );
   const [notes, setNotes] = useState('');
+  const [taxType, setTaxType] = useState<TaxType>('VAT');
+  const [accountId, setAccountId] = useState('');
 
   useEffect(() => {
     if (open) {
-      setAuthorityName('');
+      setTaxType('VAT');
+      setAccountId('');
+      setAuthorityName(TAX_TYPES[0].authority);
       setAmount('');
       setCurrency('RWF');
       setPaidAt(format(new Date(), 'yyyy-MM-dd'));
@@ -64,9 +77,13 @@ export function RecordRemittanceModal({
         periodFrom,
         periodTo,
         notes: notes || undefined,
+        taxType,
+        accountId: accountId || undefined,
       });
       toast.success('Remittance recorded');
       await queryClient.invalidateQueries({ queryKey: ['tax'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
+      await queryClient.invalidateQueries({ queryKey: ['reports'] });
       onClose();
     } catch (err) {
       const axiosErr = err as AxiosError<{ message?: string }>;
@@ -96,6 +113,38 @@ export function RecordRemittanceModal({
           </div>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
+              <Label>Tax type</Label>
+              <div className="grid grid-cols-3 gap-2">
+                {TAX_TYPES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    onClick={() => {
+                      // Keep a custom authority name; swap only the default one.
+                      if (!authorityName || TAX_TYPES.some((x) => x.authority === authorityName)) {
+                        setAuthorityName(t.authority);
+                      }
+                      setTaxType(t.value);
+                    }}
+                    className={`rounded-md border px-2 py-1.5 text-sm font-medium transition-colors ${
+                      taxType === t.value
+                        ? 'border-cdy-red bg-cdy-red/20 text-cdy-red'
+                        : 'border-cdy-navy-border bg-cdy-navy text-cdy-muted hover:text-cdy-white'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-cdy-muted">
+                {taxType === 'VAT'
+                  ? 'Settles VAT payable (output VAT minus recoverable input VAT).'
+                  : taxType === 'PAYE'
+                    ? 'Settles PAYE withheld from salaries.'
+                    : 'Any other tax paid to an authority.'}
+              </p>
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="authority">Authority name</Label>
               <Input id="authority" value={authorityName} onChange={(e) => setAuthorityName(e.target.value)} required />
             </div>
@@ -115,6 +164,12 @@ export function RecordRemittanceModal({
               <Label htmlFor="remPaidAt">Payment date</Label>
               <Input id="remPaidAt" type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} required />
             </div>
+            <CompanyAccountSelect
+              id="remAccount"
+              label="Paid from (optional)"
+              value={accountId}
+              onChange={setAccountId}
+            />
             <div className="space-y-2">
               <Label htmlFor="remRef">Reference (optional)</Label>
               <Input id="remRef" value={reference} onChange={(e) => setReference(e.target.value)} />

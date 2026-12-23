@@ -9,9 +9,24 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PaymentMethod } from '@cdy/shared';
-import { FINANCE_CATEGORIES } from '@/components/finance/expenses/ExpenseCategoryBadge';
 import type { DirectIncomeEntry } from '@/hooks/useVentures';
+import { useProjectLookup } from '@/hooks/useProjects';
+import { CompanyAccountSelect } from '@/components/finance/accounts/CompanyAccountSelect';
+import {
+  INCOME_CATEGORIES,
+  incomeCategoryAllowsVat,
+  incomeCategoryHint,
+  type IncomeCategory,
+} from '@/components/finance/directIncome/incomeCategories';
 import type { AxiosError } from 'axios';
+
+/** Accounting fields returned by GET /finance/income/direct (not in DirectIncomeEntry). */
+interface DirectIncomeAccountingFields {
+  incomeCategory?: IncomeCategory | null;
+  accountId?: string | null;
+  projectId?: string | null;
+  vatAmount?: number | string | null;
+}
 
 const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: PaymentMethod.BANK_TRANSFER, label: 'Bank Transfer' },
@@ -46,8 +61,14 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
   const [category, setCategory] = useState('');
   const [date, setDate] = useState(todayStr());
   const [notes, setNotes] = useState('');
+  const [incomeCategory, setIncomeCategory] = useState<IncomeCategory | ''>('');
+  const [accountId, setAccountId] = useState('');
+  const [projectId, setProjectId] = useState('');
+  const [vatAmount, setVatAmount] = useState('');
+  const { data: projects } = useProjectLookup();
 
   const isEdit = Boolean(entry);
+  const vatAllowed = incomeCategoryAllowsVat(incomeCategory);
 
   function reset() {
     setDescription('');
@@ -58,6 +79,10 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
     setCategory('');
     setDate(todayStr());
     setNotes('');
+    setIncomeCategory('');
+    setAccountId('');
+    setProjectId('');
+    setVatAmount('');
   }
 
   useEffect(() => {
@@ -70,6 +95,12 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
       setCategory(entry.category ?? '');
       setDate(entry.date.split('T')[0]!);
       setNotes(entry.notes ?? '');
+      const acc = entry as DirectIncomeEntry & DirectIncomeAccountingFields;
+      setIncomeCategory(acc.incomeCategory ?? '');
+      setAccountId(acc.accountId ?? '');
+      setProjectId(acc.projectId ?? '');
+      const vat = Number(acc.vatAmount ?? 0);
+      setVatAmount(vat > 0 ? String(vat) : '');
     } else if (open && !entry) {
       reset();
     }
@@ -78,11 +109,21 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
 
   async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+    if (!incomeCategory) {
+      toast.error('Choose an income category');
+      return;
+    }
+    const amountNum = parseFloat(amount);
+    const vatNum = vatAllowed && vatAmount ? parseFloat(vatAmount) : 0;
+    if (!Number.isFinite(vatNum) || vatNum < 0 || vatNum >= amountNum) {
+      toast.error('VAT must be less than the amount received');
+      return;
+    }
     setLoading(true);
     try {
       const payload = {
         description,
-        amount: parseFloat(amount),
+        amount: amountNum,
         currency,
         paymentMethod,
         reference: reference || undefined,
@@ -90,6 +131,10 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
         date,
         notes: notes || undefined,
         ventureId: ventureId || undefined,
+        incomeCategory,
+        accountId: accountId || undefined,
+        projectId: projectId || undefined,
+        vatAmount: vatNum,
       };
 
       if (isEdit && entry) {
@@ -102,6 +147,8 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
 
       await queryClient.invalidateQueries({ queryKey: ['payments'] });
       await queryClient.invalidateQueries({ queryKey: ['finance', 'summary'] });
+      await queryClient.invalidateQueries({ queryKey: ['direct-income'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
       if (ventureId) {
         await queryClient.invalidateQueries({ queryKey: ['ventures', ventureId] });
         await queryClient.invalidateQueries({ queryKey: ['ventures', 'direct-income', ventureId] });
@@ -145,6 +192,50 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
               />
             </div>
 
+            <div className="space-y-2">
+              <Label htmlFor="di-income-category">Income Category *</Label>
+              <select
+                id="di-income-category"
+                value={incomeCategory}
+                onChange={(e) => {
+                  const next = e.target.value as IncomeCategory | '';
+                  setIncomeCategory(next);
+                  if (!incomeCategoryAllowsVat(next)) setVatAmount('');
+                }}
+                required
+                className="flex h-10 w-full rounded-md border border-cdy-navy-border bg-cdy-navy px-3 text-sm text-cdy-white"
+              >
+                <option value="">— Select income category —</option>
+                <optgroup label="Business revenue">
+                  {INCOME_CATEGORIES.filter((c) => incomeCategoryAllowsVat(c.value) && c.value !== 'OTHER_INFLOW').map(
+                    (c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ),
+                  )}
+                </optgroup>
+                <optgroup label="Not revenue">
+                  {INCOME_CATEGORIES.filter((c) => !incomeCategoryAllowsVat(c.value) || c.value === 'OTHER_INFLOW').map(
+                    (c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ),
+                  )}
+                </optgroup>
+              </select>
+              <p
+                className={`text-xs ${
+                  incomeCategory === 'LOAN' || incomeCategory === 'CAPITAL'
+                    ? 'text-amber-400'
+                    : 'text-cdy-muted'
+                }`}
+              >
+                {incomeCategoryHint(incomeCategory)}
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="di-amount">Amount *</Label>
@@ -166,6 +257,49 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
                   onChange={(e) => setCurrency(e.target.value)}
                 />
               </div>
+            </div>
+
+            {vatAllowed && (
+              <div className="space-y-2">
+                <Label htmlFor="di-vat">VAT Amount (optional)</Label>
+                <Input
+                  id="di-vat"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={vatAmount}
+                  onChange={(e) => setVatAmount(e.target.value)}
+                  placeholder="0"
+                />
+                <p className="text-xs text-cdy-muted">
+                  Output VAT contained in the amount above (the amount is VAT-inclusive).
+                </p>
+              </div>
+            )}
+
+            <CompanyAccountSelect
+              id="di-account"
+              label="Received Into (optional)"
+              value={accountId}
+              onChange={setAccountId}
+              hint="The company bank / mobile-money / cash account the money landed in."
+            />
+
+            <div className="space-y-2">
+              <Label htmlFor="di-project">Project (optional)</Label>
+              <select
+                id="di-project"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="flex h-10 w-full rounded-md border border-cdy-navy-border bg-cdy-navy px-3 text-sm text-cdy-white"
+              >
+                <option value="">No project</option>
+                {projects?.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.projectCode} — {p.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="space-y-2">
@@ -193,20 +327,6 @@ export function DirectIncomeDrawer({ open, onClose, ventureId, ventureName, entr
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="di-category">Category (optional)</Label>
-              <select
-                id="di-category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-md border border-cdy-navy-border bg-cdy-navy px-3 py-2 text-sm text-cdy-white"
-              >
-                <option value="">— Select category —</option>
-                {FINANCE_CATEGORIES.map((c) => (
-                  <option key={c.value} value={c.value}>{c.label}</option>
-                ))}
-              </select>
-            </div>
 
             <div className="space-y-2">
               <Label htmlFor="di-reference">Reference (optional)</Label>

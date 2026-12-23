@@ -1,8 +1,15 @@
+import { VatPricingMode } from '@prisma/client';
 import {
   IsString,
   IsNotEmpty,
   IsEmail,
   IsOptional,
+  IsBoolean,
+  IsEnum,
+  IsNumber,
+  Max,
+  Min,
+  MaxLength,
 } from 'class-validator';
 
 
@@ -53,4 +60,27 @@ export class CreateClientDto {
   @IsOptional()
   @IsString()
   ventureId?: string;
+
+  // ── VAT configuration (Rwanda standard rate 18%) ──
+  /** Does this client pay VAT? */
+  @IsOptional()
+  @IsBoolean()
+  vatApplicable?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  vatRate?: number;
+
+  /** EXCLUSIVE: VAT added on top of prices. INCLUSIVE: prices include VAT. */
+  @IsOptional()
+  @IsEnum(VatPricingMode)
+  vatPricing?: VatPricingMode;
+
+  /** Client TIN, shown on VAT records. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  taxId?: string;
 }

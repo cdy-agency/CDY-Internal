@@ -13,6 +13,13 @@ import type { ApiResponse, BillRecord } from '@cdy/shared';
 import { FINANCE_CATEGORIES } from '@/components/finance/expenses/ExpenseCategoryBadge';
 import type { AxiosError } from 'axios';
 
+/** VAT fields the API returns on a bill (not yet in @cdy/shared). */
+interface BillVatFields {
+  vatAmount?: number | string | null;
+  vatEligible?: boolean | null;
+  supplierInvoiceNumber?: string | null;
+}
+
 interface BillDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -41,15 +48,23 @@ export function BillDrawer({
   const [currency, setCurrency] = useState('RWF');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [vatAmount, setVatAmount] = useState('');
+  const [vatEligible, setVatEligible] = useState(false);
+  const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState('');
 
   useEffect(() => {
     if (open && bill) {
+      const vat = bill as BillRecord & BillVatFields;
       setVendorName(bill.vendorName);
       setCategory(bill.category);
       setAmount(String(bill.amount));
       setCurrency(bill.currency);
       setDueDate(bill.dueDate.split('T')[0]);
       setNotes(bill.notes ?? '');
+      const v = Number(vat.vatAmount ?? 0);
+      setVatAmount(v > 0 ? String(v) : '');
+      setVatEligible(Boolean(vat.vatEligible));
+      setSupplierInvoiceNumber(vat.supplierInvoiceNumber ?? '');
     } else if (open && !bill) {
       setVendorName('');
       setCategory('');
@@ -57,20 +72,34 @@ export function BillDrawer({
       setCurrency('RWF');
       setDueDate('');
       setNotes('');
+      setVatAmount('');
+      setVatEligible(false);
+      setSupplierInvoiceNumber('');
     }
   }, [open, bill]);
 
   async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+
+    const amountNum = parseFloat(amount);
+    const vatNum = vatAmount ? parseFloat(vatAmount) : 0;
+    if (!Number.isFinite(vatNum) || vatNum < 0 || vatNum > amountNum) {
+      toast.error('VAT must be between 0 and the bill amount');
+      return;
+    }
+
     setLoading(true);
 
     const payload = {
       vendorName,
       category,
-      amount: parseFloat(amount),
+      amount: amountNum,
       currency,
       dueDate,
       notes: notes || undefined,
+      vatAmount: vatNum,
+      vatEligible: vatNum > 0 && vatEligible,
+      supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
     };
 
     try {
@@ -84,6 +113,7 @@ export function BillDrawer({
 
       await queryClient.invalidateQueries({ queryKey: ['bills'] });
       await queryClient.invalidateQueries({ queryKey: ['finance', 'summary'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
       onClose();
     } catch (err) {
       const axiosErr = err as AxiosError<{ message?: string }>;
@@ -192,6 +222,49 @@ export function BillDrawer({
                 onChange={(e) => setDueDate(e.target.value)}
                 required
               />
+            </div>
+
+            <div className="space-y-3 rounded-lg border border-cdy-navy-border p-4">
+              <p className="text-sm font-medium text-cdy-white">Supplier VAT</p>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="vatAmount">VAT Amount</Label>
+                  <Input
+                    id="vatAmount"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={vatAmount}
+                    onChange={(e) => setVatAmount(e.target.value)}
+                    placeholder="0"
+                  />
+                  <p className="text-xs text-cdy-muted">Input VAT included in the amount.</p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="supplierInvoiceNumber">Supplier Invoice No.</Label>
+                  <Input
+                    id="supplierInvoiceNumber"
+                    value={supplierInvoiceNumber}
+                    onChange={(e) => setSupplierInvoiceNumber(e.target.value)}
+                    placeholder="Optional"
+                  />
+                </div>
+              </div>
+              <label className="flex items-start gap-2 text-sm text-cdy-white">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={vatEligible}
+                  onChange={(e) => setVatEligible(e.target.checked)}
+                  disabled={!(parseFloat(vatAmount) > 0)}
+                />
+                <span>
+                  VAT recoverable
+                  <span className="block text-xs text-cdy-muted">
+                    Tick only when a valid VAT (EBM) invoice from the supplier is on file.
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="space-y-2">

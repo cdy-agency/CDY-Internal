@@ -16,6 +16,7 @@ import {
   subDays,
 } from 'date-fns';
 import { PrismaService } from '../prisma/prisma.service';
+import { computeVat } from '../common/vat.util';
 import { AuditService } from '../audit/audit.service';
 import { AuditContext } from '../common/audit/audit.context';
 import { CreateRetainerDto } from './dto/create-retainer.dto';
@@ -83,10 +84,22 @@ export class RetainersService {
       },
     ];
 
-    const taxRatePercent = retainer.taxRate ? Number(retainer.taxRate.ratePercent) : 0;
-    const subtotal = Number(retainer.amount);
-    const taxAmount = Number(((subtotal * taxRatePercent) / 100).toFixed(2));
-    const total = subtotal + taxAmount;
+    // Retainer-specific tax rate wins; otherwise the client's VAT
+    // configuration (applies / rate / inclusive vs exclusive) is used.
+    const client = await this.prisma.client.findFirst({
+      where: { id: retainer.clientId },
+      select: { vatApplicable: true, vatRate: true, vatPricing: true },
+    });
+    const taxRatePercent = retainer.taxRate
+      ? Number(retainer.taxRate.ratePercent)
+      : client?.vatApplicable
+        ? Number(client.vatRate)
+        : 0;
+    const vatInclusive = !retainer.taxRate && !!client?.vatApplicable && client.vatPricing === 'INCLUSIVE';
+    const vat = computeVat(Number(retainer.amount), taxRatePercent, vatInclusive);
+    const subtotal = vat.net;
+    const taxAmount = vat.vat;
+    const total = vat.gross;
 
     const invoiceNumber = await this.invoiceNumberService.generate();
 
@@ -103,6 +116,8 @@ export class RetainersService {
         taxAmount,
         total,
         taxRateId: retainer.taxRateId,
+        vatInclusive,
+        incomeCategory: 'RETAINER',
         currency: retainer.currency,
         dueDate: addDays(today, 30),
         status: InvoiceStatus.SENT,

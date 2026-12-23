@@ -11,6 +11,16 @@ import { PermissionGate } from '@/components/PermissionGate';
 import { Button } from '@/components/ui/button';
 import { DirectIncomeDrawer } from '@/components/finance/directIncome/DirectIncomeDrawer';
 import {
+  useFinanceOverview,
+  usePerformance,
+  INCOME_CATEGORIES,
+  INCOME_CATEGORY_LABELS,
+  type FinanceOverview,
+  type Granularity,
+  type IncomeCategory,
+  type PerformanceData,
+} from '@/hooks/useAccounting';
+import {
   MetricHero,
   SectionCard,
   DonutChart,
@@ -169,6 +179,12 @@ export default function FinanceDashboard(): JSX.Element {
           </Button>
         </PermissionGate>
       </div>
+
+      {/* Financial position — ledger-based key figures */}
+      <FinancialPositionSection dateFrom={dateFrom} dateTo={dateTo} />
+
+      {/* Revenue / Income / Expenses graph */}
+      <PerformanceSection />
 
       {/* Row 1 — Hero metrics */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -777,5 +793,437 @@ export default function FinanceDashboard(): JSX.Element {
         onClose={() => setDirectIncomeOpen(false)}
       />
     </div>
+  );
+}
+
+// ─── Financial position (GET /accounting/overview) ──────────────────
+
+type NumericOverviewKey = {
+  [K in keyof FinanceOverview]: FinanceOverview[K] extends number ? K : never;
+}[keyof FinanceOverview];
+
+interface PositionFigure {
+  key: NumericOverviewKey;
+  label: string;
+  hint: string;
+  tone?: 'signed' | 'obligation';
+}
+
+const POSITION_GROUPS: { title: string; figures: PositionFigure[] }[] = [
+  {
+    title: 'Performance — period',
+    figures: [
+      { key: 'totalBusinessRevenue', label: 'Total Business Revenue', hint: 'Earned revenue, excl. VAT, loans & capital' },
+      { key: 'totalCashInflows', label: 'Total Cash Inflows (income)', hint: 'All money received into operating cash' },
+      { key: 'totalOperatingExpenses', label: 'Total Operating Expenses', hint: 'Payroll, opex, depreciation, bad debts' },
+      { key: 'netProfit', label: 'Net Profit', hint: 'Revenue + other income − expenses', tone: 'signed' },
+    ],
+  },
+  {
+    title: 'Cash',
+    figures: [
+      { key: 'totalCashAndBank', label: 'Total Cash & Bank', hint: 'Cash on hand, banks & reserves' },
+      { key: 'totalReservedMoney', label: 'Total Reserved Money', hint: 'Held in reserve accounts' },
+      { key: 'availableOperatingCash', label: 'Available Operating Cash', hint: 'Cash & bank − reserved money', tone: 'signed' },
+      { key: 'totalOutstandingInvoices', label: 'Total Outstanding Invoices', hint: 'Accounts receivable (incl. VAT)' },
+    ],
+  },
+  {
+    title: 'Balance sheet & obligations — as of period end',
+    figures: [
+      { key: 'totalAssets', label: 'Total Assets', hint: 'All asset accounts' },
+      { key: 'totalLiabilities', label: 'Total Liabilities', hint: 'All liability accounts' },
+      { key: 'totalVatPayable', label: 'Total VAT Payable', hint: 'Output VAT − recoverable input VAT', tone: 'obligation' },
+      { key: 'totalStaffAdvances', label: 'Total Staff Advances', hint: 'Salary advances not yet recovered' },
+      { key: 'totalMonthlyPayroll', label: 'Total Monthly Payroll', hint: 'Average gross payroll per month' },
+    ],
+  },
+];
+
+function FinancialPositionSection({
+  dateFrom,
+  dateTo,
+}: {
+  dateFrom: string;
+  dateTo: string;
+}): JSX.Element {
+  const hasRange = !!(dateFrom && dateTo);
+  const { data, isLoading, isError, refetch } = useFinanceOverview(
+    hasRange ? { from: dateFrom, to: dateTo } : {},
+  );
+
+  return (
+    <SectionCard
+      title="Financial position"
+      action={
+        <span className="text-xs text-cdy-muted">
+          {data
+            ? `${format(new Date(data.period.from), 'MMM d, yyyy')} – ${format(new Date(data.period.to), 'MMM d, yyyy')} · balances as of ${format(new Date(data.asOf), 'MMM d, yyyy')}`
+            : hasRange
+              ? 'Selected period'
+              : 'Month to date'}
+        </span>
+      }
+    >
+      {isError ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--cdy-danger)]/30 bg-[var(--cdy-danger)]/10 px-4 py-3">
+          <p className="text-sm text-[var(--cdy-danger)]">Failed to load financial position.</p>
+          <button
+            onClick={() => void refetch()}
+            className="text-sm text-cdy-muted underline hover:text-cdy-white"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {POSITION_GROUPS.map((group) => (
+            <div key={group.title}>
+              <p className="mb-2 text-xs uppercase tracking-wide text-cdy-dim">{group.title}</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+                {group.figures.map((f) => {
+                  const value = data ? data[f.key] : 0;
+                  const color =
+                    f.tone === 'signed'
+                      ? value >= 0
+                        ? 'text-green-400'
+                        : 'text-orange-400'
+                      : f.tone === 'obligation' && value > 0
+                        ? 'text-amber-400'
+                        : 'text-cdy-white';
+                  return (
+                    <div
+                      key={f.key}
+                      className="rounded-lg border border-cdy-navy-border/60 bg-cdy-navy px-4 py-3"
+                    >
+                      <p className="text-xs text-cdy-muted">{f.label}</p>
+                      <p className={`mt-1 font-mono text-lg font-semibold ${color}`}>
+                        {isLoading ? '—' : formatCurrency(value)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-cdy-dim">{f.hint}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {data && data.unpaidSalaries > 0 && (
+            <p className="text-xs text-amber-300">
+              {formatCurrency(data.unpaidSalaries)} of processed salaries is not yet paid.
+            </p>
+          )}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+// ─── Revenue / Income / Expenses graph (GET /accounting/performance) ─
+
+const PERF_SERIES = [
+  { key: 'revenue', label: 'Revenue', color: '#60A5FA', description: 'Earned business revenue (excl. VAT, loans, capital)' },
+  { key: 'income', label: 'Income', color: '#4ADE80', description: 'Cash actually received' },
+  { key: 'expenses', label: 'Expenses', color: '#F87171', description: 'All expenses' },
+] as const;
+
+function compactMoney(v: number): string {
+  const abs = Math.abs(v);
+  const sign = v < 0 ? '−' : '';
+  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(0)}K`;
+  return `${sign}${abs.toFixed(0)}`;
+}
+
+function PerformanceBars({ data }: { data: PerformanceData }): JSX.Element {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const series = data.series;
+  const width = 800;
+  const height = 260;
+  const pad = { top: 16, right: 12, bottom: 36, left: 56 };
+  const chartW = width - pad.left - pad.right;
+  const chartH = height - pad.top - pad.bottom;
+  const values = series.flatMap((s) => [s.revenue, s.income, s.expenses]);
+  const maxVal = Math.max(...values, 1);
+  const minVal = Math.min(...values, 0);
+  const range = maxVal - minVal || 1;
+  const y = (v: number): number => pad.top + chartH - ((v - minVal) / range) * chartH;
+  const groupW = chartW / Math.max(series.length, 1);
+  const barW = Math.max(2, Math.min(18, (groupW * 0.75) / 3));
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => minVal + range * t);
+  const labelEvery = Math.max(1, Math.ceil(series.length / 12));
+  const hov = hovered !== null ? series[hovered] : undefined;
+
+  return (
+    <div className="relative w-full">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full"
+        role="img"
+        aria-label="Revenue, income and expenses chart"
+      >
+        {ticks.map((t, i) => (
+          <g key={i}>
+            <line
+              x1={pad.left}
+              x2={width - pad.right}
+              y1={y(t)}
+              y2={y(t)}
+              stroke="#1e3a5f"
+              strokeWidth={0.6}
+              strokeDasharray="4,4"
+            />
+            <text x={pad.left - 6} y={y(t) + 3} textAnchor="end" fontSize={10} fill="#64748B">
+              {compactMoney(t)}
+            </text>
+          </g>
+        ))}
+        {series.map((s, i) => {
+          const gx = pad.left + i * groupW + (groupW - barW * 3) / 2;
+          return (
+            <g key={s.period} onMouseEnter={() => setHovered(i)} onMouseLeave={() => setHovered(null)}>
+              <rect
+                x={pad.left + i * groupW}
+                y={pad.top}
+                width={groupW}
+                height={chartH}
+                fill={hovered === i ? 'rgba(30,58,95,0.35)' : 'transparent'}
+              />
+              {PERF_SERIES.map((ps, j) => {
+                const v = s[ps.key];
+                const top = Math.min(y(v), y(0));
+                const h = Math.max(Math.abs(y(v) - y(0)), v !== 0 ? 1 : 0);
+                return (
+                  <rect
+                    key={ps.key}
+                    x={gx + j * barW}
+                    y={top}
+                    width={Math.max(1, barW - 1)}
+                    height={h}
+                    rx={1.5}
+                    fill={ps.color}
+                  />
+                );
+              })}
+              {i % labelEvery === 0 && (
+                <text
+                  x={pad.left + i * groupW + groupW / 2}
+                  y={height - 14}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill="#94A3B8"
+                >
+                  {s.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+      {hov && (
+        <div className="pointer-events-none absolute right-2 top-2 rounded-md border border-cdy-navy-border bg-cdy-navy-light px-3 py-2 text-xs shadow-lg">
+          <p className="mb-1 font-medium text-cdy-white">{hov.label}</p>
+          {PERF_SERIES.map((ps) => (
+            <p key={ps.key} className="flex items-center gap-2 text-cdy-muted">
+              <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: ps.color }} />
+              {ps.label}: <span className="font-mono text-cdy-white">{formatCurrency(hov[ps.key])}</span>
+            </p>
+          ))}
+          <p className="mt-1 text-cdy-muted">
+            Net profit:{' '}
+            <span className={`font-mono ${hov.netProfit >= 0 ? 'text-green-400' : 'text-orange-400'}`}>
+              {formatCurrency(hov.netProfit)}
+            </span>
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const GRANULARITY_OPTIONS: { value: Granularity; label: string }[] = [
+  { value: 'month', label: 'Monthly' },
+  { value: 'quarter', label: 'Quarterly' },
+  { value: 'year', label: 'Yearly' },
+];
+
+function PerformanceSection(): JSX.Element {
+  const [granularity, setGranularity] = useState<Granularity>('month');
+  const [categories, setCategories] = useState<IncomeCategory[]>([]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const { data, isLoading, isError, refetch } = usePerformance({
+    granularity,
+    incomeCategories: categories,
+  });
+
+  function toggleCategory(c: IncomeCategory): void {
+    setCategories((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
+  }
+
+  const hasData =
+    !!data && data.series.some((s) => s.revenue !== 0 || s.income !== 0 || s.expenses !== 0);
+  const sources = data?.bySource.filter((s) => s.income !== 0 || s.revenue !== 0) ?? [];
+
+  return (
+    <SectionCard
+      title="Revenue, income & expenses"
+      action={
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setFilterOpen((o) => !o)}
+              className="rounded-md border border-cdy-navy-border px-3 py-1 text-xs text-cdy-muted hover:text-cdy-white"
+              aria-expanded={filterOpen}
+            >
+              Income source: {categories.length === 0 ? 'All' : `${categories.length} selected`} ▾
+            </button>
+            {filterOpen && (
+              <div className="absolute right-0 z-20 mt-1 w-64 rounded-md border border-cdy-navy-border bg-cdy-navy-light p-2 shadow-xl">
+                {INCOME_CATEGORIES.map((c) => (
+                  <label
+                    key={c}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-cdy-white hover:bg-cdy-navy"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={categories.includes(c)}
+                      onChange={() => toggleCategory(c)}
+                    />
+                    {INCOME_CATEGORY_LABELS[c]}
+                  </label>
+                ))}
+                <div className="mt-1 flex justify-between border-t border-cdy-navy-border px-2 pt-2">
+                  <button
+                    type="button"
+                    className="text-xs text-cdy-muted underline hover:text-cdy-white"
+                    onClick={() => setCategories([])}
+                  >
+                    All sources
+                  </button>
+                  <button
+                    type="button"
+                    className="text-xs text-cdy-red hover:underline"
+                    onClick={() => setFilterOpen(false)}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="flex overflow-hidden rounded-md border border-cdy-navy-border">
+            {GRANULARITY_OPTIONS.map((g) => (
+              <button
+                key={g.value}
+                type="button"
+                onClick={() => setGranularity(g.value)}
+                className={`px-3 py-1 text-xs ${
+                  granularity === g.value
+                    ? 'bg-cdy-red-light text-cdy-red'
+                    : 'text-cdy-muted hover:text-cdy-white'
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      }
+    >
+      <div className="mb-3 flex flex-wrap gap-4">
+        {PERF_SERIES.map((ps) => (
+          <div key={ps.key} className="flex items-center gap-2 text-xs">
+            <span className="inline-block h-3 w-3 rounded-sm" style={{ backgroundColor: ps.color }} />
+            <span className="font-medium text-cdy-white">{ps.label}</span>
+            <span className="text-cdy-dim">— {ps.description}</span>
+          </div>
+        ))}
+      </div>
+      {categories.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          {categories.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => toggleCategory(c)}
+              className="rounded-full border border-cdy-red/40 bg-cdy-red-light px-2 py-0.5 text-[11px] text-cdy-red"
+            >
+              {INCOME_CATEGORY_LABELS[c]} ×
+            </button>
+          ))}
+          <span className="text-[11px] text-cdy-dim">
+            Source filter applies to revenue & income; expenses are always the total.
+          </span>
+        </div>
+      )}
+      {isLoading ? (
+        <div className="h-[260px] animate-pulse rounded-lg bg-cdy-navy" />
+      ) : isError ? (
+        <div className="flex items-center justify-between rounded-lg border border-[var(--cdy-danger)]/30 bg-[var(--cdy-danger)]/10 px-4 py-3">
+          <p className="text-sm text-[var(--cdy-danger)]">Failed to load performance data.</p>
+          <button
+            onClick={() => void refetch()}
+            className="text-sm text-cdy-muted underline hover:text-cdy-white"
+          >
+            Retry
+          </button>
+        </div>
+      ) : !data || !hasData ? (
+        <p className="py-10 text-center text-sm text-cdy-muted">
+          No revenue, income or expenses recorded for this range.
+        </p>
+      ) : (
+        <>
+          <PerformanceBars data={data} />
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-cdy-navy-border pt-3 sm:grid-cols-4">
+            {[
+              { label: 'Revenue', value: data.totals.revenue, cls: 'text-blue-400' },
+              { label: 'Income', value: data.totals.income, cls: 'text-green-400' },
+              { label: 'Expenses', value: data.totals.expenses, cls: 'text-red-400' },
+              {
+                label: 'Net profit',
+                value: data.totals.netProfit,
+                cls: data.totals.netProfit >= 0 ? 'text-cdy-white' : 'text-orange-400',
+              },
+            ].map((t) => (
+              <div key={t.label}>
+                <p className="text-xs text-cdy-dim">{t.label} — range total</p>
+                <p className={`font-mono text-sm font-semibold ${t.cls}`}>{formatCurrency(t.value)}</p>
+              </div>
+            ))}
+          </div>
+          {sources.length > 0 && (
+            <div className="mt-4 overflow-x-auto border-t border-cdy-navy-border pt-3">
+              <p className="mb-2 text-xs uppercase tracking-wide text-cdy-dim">
+                By income source (whole range)
+              </p>
+              <table className="w-full min-w-[420px] text-xs">
+                <thead>
+                  <tr className="text-left text-cdy-dim">
+                    <th className="pb-1 font-medium">Source</th>
+                    <th className="pb-1 text-right font-medium">Revenue</th>
+                    <th className="pb-1 text-right font-medium">Income (cash)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sources.map((s) => (
+                    <tr key={s.category} className="border-t border-cdy-navy-border/40">
+                      <td className="py-1.5 text-cdy-muted">{INCOME_CATEGORY_LABELS[s.category] ?? s.label}</td>
+                      <td className="py-1.5 text-right font-mono text-cdy-white">
+                        {formatCurrency(s.revenue)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono text-cdy-white">
+                        {formatCurrency(s.income)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </SectionCard>
   );
 }

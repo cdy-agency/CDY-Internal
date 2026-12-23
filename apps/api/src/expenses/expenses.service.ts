@@ -5,7 +5,12 @@
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { ExpenseCategory, Prisma } from '@prisma/client';
+import {
+  DepreciationMethod,
+  ExpenseCategory,
+  ExpenseClassification,
+  Prisma,
+} from '@prisma/client';
 import { Role } from '@cdy/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { FileUploadService } from './file-upload.service';
@@ -54,9 +59,32 @@ export class ExpensesService {
       }
     }
 
-    const expense = await this.prisma.expense.create({
+    const classification = dto.classification ?? ExpenseClassification.OPERATING_EXPENSE;
+    const inputVat = dto.inputVatAmount ?? 0;
+    if (inputVat > dto.amount) {
+      throw new BadRequestException('Input VAT cannot exceed the expense amount');
+    }
+    if (classification === ExpenseClassification.ASSET_PURCHASE) {
+      if (!dto.assetName || !dto.assetCategory || !dto.usefulLifeMonths) {
+        throw new BadRequestException(
+          'Asset purchases need an asset name, category and useful life',
+        );
+      }
+      if (dto.category === ExpenseCategory.LOAN) {
+        throw new BadRequestException('A loan repayment cannot be classified as an asset purchase');
+      }
+    }
+
+    const expense = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.expense.create({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       data: {
+        classification,
+        accountId: dto.accountId || null,
+        inputVatAmount: inputVat,
+        inputVatEligible: dto.inputVatEligible ?? false,
+        supplierInvoiceNumber: dto.supplierInvoiceNumber,
+        supplierTin: dto.supplierTin,
         vendorName: dto.vendorName,
         category: dto.category,
         amount: dto.amount,
@@ -72,6 +100,28 @@ export class ExpensesService {
         uploadPath,
         createdBy: userId,
       } as any,
+      });
+
+      // Asset purchases go to the fixed-asset register (and Balance Sheet),
+      // not the P&L. Capitalised value excludes recoverable input VAT.
+      if (classification === ExpenseClassification.ASSET_PURCHASE) {
+        const recoverableVat = dto.inputVatEligible ? inputVat : 0;
+        await tx.fixedAsset.create({
+          data: {
+            name: dto.assetName as string,
+            category: dto.assetCategory!,
+            purchaseValue: Number((dto.amount - recoverableVat).toFixed(2)),
+            purchaseDate: new Date(dto.date),
+            usefulLifeMonths: dto.usefulLifeMonths as number,
+            depreciationMethod: dto.depreciationMethod ?? DepreciationMethod.STRAIGHT_LINE,
+            salvageValue: dto.salvageValue ?? 0,
+            description: dto.assetDescription ?? dto.notes ?? null,
+            expenseId: created.id,
+            createdBy: userId,
+          },
+        });
+      }
+      return created;
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -116,6 +166,7 @@ export class ExpensesService {
     const [expenses, total, categoryCounts] = await Promise.all([
       this.prisma.expense.findMany({
         where,
+        include: { asset: { select: { id: true, name: true, category: true, usefulLifeMonths: true, depreciationMethod: true, salvageValue: true, description: true, status: true, deletedAt: true } } },
         orderBy: { date: 'desc' },
         skip,
         take: limit,
@@ -163,6 +214,7 @@ export class ExpensesService {
   async findOne(id: string) {
     const expense = await this.prisma.expense.findFirst({
       where: { id, deletedAt: null },
+      include: { asset: { select: { id: true, name: true, category: true, usefulLifeMonths: true, depreciationMethod: true, salvageValue: true, description: true, status: true, deletedAt: true } } },
     });
 
     if (!expense) {
@@ -210,8 +262,30 @@ export class ExpensesService {
         ...(dto.notes !== undefined && { notes: dto.notes }),
         ...(dto.paymentMethod !== undefined && { paymentMethod: dto.paymentMethod }),
         ...(dto.paymentReference !== undefined && { paymentReference: dto.paymentReference }),
+        ...(dto.accountId !== undefined && { accountId: dto.accountId || null }),
+        ...(dto.inputVatAmount !== undefined && { inputVatAmount: dto.inputVatAmount }),
+        ...(dto.inputVatEligible !== undefined && { inputVatEligible: dto.inputVatEligible }),
+        ...(dto.supplierInvoiceNumber !== undefined && { supplierInvoiceNumber: dto.supplierInvoiceNumber }),
+        ...(dto.supplierTin !== undefined && { supplierTin: dto.supplierTin }),
       } as any,
     });
+
+    // Keep the linked asset's capitalised value in step with the expense.
+    if (existing.classification === ExpenseClassification.ASSET_PURCHASE) {
+      const vat = expense.inputVatEligible ? Number(expense.inputVatAmount) : 0;
+      await this.prisma.fixedAsset.updateMany({
+        where: { expenseId: id, deletedAt: null },
+        data: {
+          purchaseValue: Number((Number(expense.amount) - vat).toFixed(2)),
+          purchaseDate: expense.date,
+          ...(dto.assetName !== undefined && { name: dto.assetName }),
+          ...(dto.assetCategory !== undefined && { category: dto.assetCategory }),
+          ...(dto.usefulLifeMonths !== undefined && { usefulLifeMonths: dto.usefulLifeMonths }),
+          ...(dto.depreciationMethod !== undefined && { depreciationMethod: dto.depreciationMethod }),
+          ...(dto.salvageValue !== undefined && { salvageValue: dto.salvageValue }),
+        },
+      });
+    }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const serialized = this.serialize(expense as any);
@@ -229,10 +303,12 @@ export class ExpensesService {
 
   async softDelete(id: string): Promise<{ message: string }> {
     await this.getOrThrow(id);
-    await this.prisma.expense.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.expense.update({ where: { id }, data: { deletedAt: now } }),
+      // An asset bought through this expense leaves the register with it.
+      this.prisma.fixedAsset.updateMany({ where: { expenseId: id, deletedAt: null }, data: { deletedAt: now } }),
+    ]);
     return { message: 'Expense deleted' };
   }
 
@@ -277,6 +353,15 @@ export class ExpensesService {
     return {
       ...expense,
       amount: Number(expense.amount),
+      ...('inputVatAmount' in expense && {
+        inputVatAmount: Number((expense as { inputVatAmount: unknown }).inputVatAmount ?? 0),
+      }),
+      ...('asset' in expense && {
+        asset: (() => {
+          const a = (expense as { asset: { deletedAt: Date | null; salvageValue: unknown } | null }).asset;
+          return a && !a.deletedAt ? { ...a, salvageValue: Number(a.salvageValue ?? 0) } : null;
+        })(),
+      }),
       canEdit: !expense.isPayrollExpense && Date.now() - expense.createdAt.getTime() <= EDIT_WINDOW_MS,
     };
   }

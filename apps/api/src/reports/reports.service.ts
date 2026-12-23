@@ -56,14 +56,22 @@ interface AgeingInvoiceRow {
   invoiceNumber: string;
   clientId: string;
   clientName: string;
+  /** Original invoice amount, VAT included. */
   total: number;
+  originalAmount: number;
+  vatAmount: number;
+  amountPaid: number;
   remaining: number;
+  outstanding: number;
+  invoiceDate: Date;
   dueDate: Date;
   daysOverdue: number;
   status: InvoiceStatus;
+  currency: string;
 }
 
 export interface AgeingBucket {
+  label: string;
   count: number;
   total: number;
   invoices: AgeingInvoiceRow[];
@@ -166,7 +174,7 @@ export class ReportsService {
         where: {
           projectId: { not: null },
           date: { gte: from, lte: to },
-          deletedAt: null,
+          deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
         },
         _sum: { amount: true },
       }),
@@ -175,7 +183,7 @@ export class ReportsService {
         where: {
           projectId: null,
           date: { gte: from, lte: to },
-          deletedAt: null,
+          deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
         },
         _sum: { amount: true },
       }),
@@ -460,7 +468,11 @@ export class ReportsService {
         const daysOverdue = Math.floor(
           (now.getTime() - inv.dueDate.getTime()) / (1000 * 60 * 60 * 24),
         );
-        return { ...inv, remaining, daysOverdue };
+        const total = this.toNumber(inv.total);
+        const paid = Number(
+          inv.payments.reduce((s, p) => s + this.toNumber(p.amount), 0).toFixed(2),
+        );
+        return { ...inv, remaining, daysOverdue, paid, totalNum: total };
       })
       .filter((inv) => inv.remaining > 0.001);
 
@@ -480,7 +492,9 @@ export class ReportsService {
 
     const summariseBucket = (
       invoices: typeof invoicesWithBalance,
+      label: string,
     ): AgeingBucket => ({
+      label,
       count: invoices.length,
       total: Number(
         invoices.reduce((s, i) => s + i.remaining, 0).toFixed(2),
@@ -490,11 +504,17 @@ export class ReportsService {
         invoiceNumber: i.invoiceNumber,
         clientId: i.clientId,
         clientName: i.client?.companyName ?? i.client?.contactName ?? i.clientId,
-        total: this.toNumber(i.total),
+        total: i.totalNum,
+        originalAmount: i.totalNum,
+        vatAmount: this.toNumber(i.taxAmount),
+        amountPaid: i.paid,
         remaining: i.remaining,
+        outstanding: i.remaining,
+        invoiceDate: i.sentAt ?? i.createdAt,
         dueDate: i.dueDate,
-        daysOverdue: i.daysOverdue,
+        daysOverdue: Math.max(0, i.daysOverdue),
         status: i.status,
+        currency: i.currency,
       })),
     });
 
@@ -511,11 +531,11 @@ export class ReportsService {
       asOf: now.toISOString(),
       totalOutstanding: Number(totalOutstanding.toFixed(2)),
       buckets: {
-        current: summariseBucket(buckets.current),
-        days1_30: summariseBucket(buckets.days1_30),
-        days31_60: summariseBucket(buckets.days31_60),
-        days61_90: summariseBucket(buckets.days61_90),
-        days90plus: summariseBucket(buckets.days90plus),
+        current: summariseBucket(buckets.current, 'Not Yet Due'),
+        days1_30: summariseBucket(buckets.days1_30, '1–30 Days Overdue'),
+        days31_60: summariseBucket(buckets.days31_60, '31–60 Days Overdue'),
+        days61_90: summariseBucket(buckets.days61_90, '61–90 Days Overdue'),
+        days90plus: summariseBucket(buckets.days90plus, '90+ Days Overdue'),
       },
     };
   }
@@ -543,7 +563,7 @@ export class ReportsService {
           by: ['category'],
           where: {
             date: { gte: from, lte: to },
-            deletedAt: null,
+            deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
             ...categoryFilter,
           },
           _sum: { amount: true },
@@ -554,14 +574,14 @@ export class ReportsService {
           by: ['category'],
           where: {
             date: { gte: prevFrom, lte: prevTo },
-            deletedAt: null,
+            deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
           },
           _sum: { amount: true },
         }),
         this.prisma.expense.findMany({
           where: {
             date: { gte: from, lte: to },
-            deletedAt: null,
+            deletedAt: null, isInternalTransfer: false,
             ...categoryFilter,
           },
           orderBy: { date: 'desc' },
@@ -570,7 +590,7 @@ export class ReportsService {
           _sum: { amount: true },
           where: {
             date: { gte: from, lte: to },
-            deletedAt: null,
+            deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
             ...categoryFilter,
           },
         }),
@@ -578,7 +598,7 @@ export class ReportsService {
           _sum: { amount: true },
           where: {
             date: { gte: prevFrom, lte: prevTo },
-            deletedAt: null,
+            deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
           },
         }),
       ]);

@@ -20,6 +20,7 @@ import { AuditService } from '../audit/audit.service';
 import { SettingsService } from '../settings/settings.service';
 import { PayslipPdfService } from './payslip-pdf.service';
 import { PayslipEmailService } from './payslip-email.service';
+import { SalaryAdvancesService } from './salary-advances.service';
 import { CreatePayrollRunDto } from './dto/create-payroll-run.dto';
 import { AdjustLineItemDto } from './dto/adjust-line-item.dto';
 import {
@@ -37,6 +38,7 @@ export class PayrollService {
     private readonly settingsService: SettingsService,
     private readonly payslipPdfService: PayslipPdfService,
     private readonly payslipEmailService: PayslipEmailService,
+    private readonly advances: SalaryAdvancesService,
   ) {}
 
   private async getPayrollTaxRate(): Promise<number> {
@@ -120,6 +122,10 @@ export class PayrollService {
     );
 
     const taxRate = await this.getPayrollTaxRate();
+    const plannedAdvances = await this.advances.plannedRecoveries(
+      salaries.map((s) => s.employeeId),
+      this.parseMonthEnd(month),
+    );
 
     const lineItemsData = salaries.map((salary) => {
       const base = Number(salary.baseSalary);
@@ -127,7 +133,13 @@ export class PayrollService {
       const bonus = 0;
       const gross = base + commission + bonus;
       const taxDeduction = Number((gross * taxRate).toFixed(2));
-      const netPay = gross - taxDeduction;
+      // Salary advance recovery is deducted automatically, capped so net
+      // pay never goes negative. Net = Gross − deductions − advance recovery.
+      const advanceRecovery = Math.max(
+        0,
+        Math.min(plannedAdvances.get(salary.employeeId)?.planned ?? 0, gross - taxDeduction),
+      );
+      const netPay = Number((gross - taxDeduction - advanceRecovery).toFixed(2));
 
       return {
         employeeId: salary.employeeId,
@@ -139,13 +151,14 @@ export class PayrollService {
         grossPay: gross,
         taxDeduction,
         otherDeductions: 0,
+        advanceRecovery,
         netPay,
       };
     });
 
     const totalGross = lineItemsData.reduce((s, i) => s + i.grossPay, 0);
     const totalDeductions = lineItemsData.reduce(
-      (s, i) => s + i.taxDeduction + i.otherDeductions,
+      (s, i) => s + i.taxDeduction + i.otherDeductions + i.advanceRecovery,
       0,
     );
     const totalNet = lineItemsData.reduce((s, i) => s + i.netPay, 0);
@@ -244,7 +257,20 @@ export class PayrollService {
 
     const gross = base + commission + bonus;
     const taxDeduction = Number((gross * taxRate).toFixed(2));
-    const netPay = gross - taxDeduction - otherDeductions;
+    let advanceRecovery = Number(lineItem.advanceRecovery);
+    if (dto.advanceRecovery !== undefined) {
+      const outstanding = await this.advances.outstandingFor(lineItem.employeeId);
+      if (dto.advanceRecovery > outstanding + 0.001) {
+        throw new BadRequestException(
+          `Advance recovery cannot exceed the employee's outstanding advances (${outstanding.toLocaleString()})`,
+        );
+      }
+      advanceRecovery = dto.advanceRecovery;
+    }
+    const netPay = Number((gross - taxDeduction - otherDeductions - advanceRecovery).toFixed(2));
+    if (netPay < 0) {
+      throw new BadRequestException('Deductions and advance recovery exceed gross pay');
+    }
 
     const updated = await this.prisma.payrollLineItem.update({
       where: { id: lineItemId },
@@ -255,6 +281,7 @@ export class PayrollService {
         grossPay: gross,
         taxDeduction,
         otherDeductions,
+        advanceRecovery,
         netPay,
         adjustedBy: userId,
         adjustmentReason: dto.reason,
@@ -289,6 +316,24 @@ export class PayrollService {
     // manager has manually adjusted are left untouched — their override is
     // authoritative.
     const taxRate = await this.getPayrollTaxRate();
+    // Cap every planned advance recovery at what is still outstanding (an
+    // advance may have been repaid in cash since the draft was created).
+    for (const lineItem of run.lineItems) {
+      const planned = Number(lineItem.advanceRecovery);
+      if (planned <= 0) continue;
+      const outstanding = await this.advances.outstandingFor(lineItem.employeeId);
+      if (planned > outstanding + 0.001) {
+        await this.prisma.payrollLineItem.update({
+          where: { id: lineItem.id },
+          data: {
+            advanceRecovery: outstanding,
+            netPay: Number((Number(lineItem.netPay) + planned - outstanding).toFixed(2)),
+          },
+        });
+        lineItem.netPay = new Prisma.Decimal((Number(lineItem.netPay) + planned - outstanding).toFixed(2));
+        lineItem.advanceRecovery = new Prisma.Decimal(outstanding);
+      }
+    }
     for (const lineItem of run.lineItems) {
       if (lineItem.adjustedBy) continue;
 
@@ -308,7 +353,13 @@ export class PayrollService {
       const bonus = Number(lineItem.bonus);
       const gross = base + freshCommission + bonus;
       const taxDeduction = Number((gross * taxRate).toFixed(2));
-      const netPay = gross - taxDeduction - Number(lineItem.otherDeductions);
+      const advanceRecovery = Math.max(
+        0,
+        Math.min(Number(lineItem.advanceRecovery), gross - taxDeduction - Number(lineItem.otherDeductions)),
+      );
+      const netPay = Number(
+        (gross - taxDeduction - Number(lineItem.otherDeductions) - advanceRecovery).toFixed(2),
+      );
 
       await this.prisma.payrollLineItem.update({
         where: { id: lineItem.id },
@@ -316,6 +367,7 @@ export class PayrollService {
           commission: freshCommission,
           grossPay: gross,
           taxDeduction,
+          advanceRecovery,
           netPay,
         },
       });
@@ -359,14 +411,18 @@ export class PayrollService {
       });
     }
 
-    const processedRun = await this.prisma.payrollRun.update({
-      where: { id: runId },
-      data: {
-        status: PayrollStatus.PROCESSED,
-        processedAt: new Date(),
-        processedBy: userId,
-      },
-      include: { lineItems: true, expenses: true },
+    const processedRun = await this.prisma.$transaction(async (tx) => {
+      // Advance recoveries reduce the employee's advance receivable.
+      await this.advances.applyPayrollRecoveries(tx, refreshedRun, refreshedRun.lineItems, userId);
+      return tx.payrollRun.update({
+        where: { id: runId },
+        data: {
+          status: PayrollStatus.PROCESSED,
+          processedAt: new Date(),
+          processedBy: userId,
+        },
+        include: { lineItems: true, expenses: true },
+      });
     });
 
     // Create Finance Expense records so payroll costs appear in the P&L
@@ -477,6 +533,7 @@ export class PayrollService {
     // rewritten delete (delete -> update under the hood) alongside another
     // query hangs indefinitely rather than completing or erroring.
     await this.prisma.$transaction(async (tx) => {
+      await this.advances.reversePayrollRecoveries(tx, runId);
       await tx.payrollLineItem.deleteMany({ where: { payrollRunId: runId } });
       await tx.payrollRun.delete({ where: { id: runId } });
     });
@@ -626,11 +683,19 @@ export class PayrollService {
     });
     const alreadyInRunIds = new Set(existingItems.map((i) => i.employeeId));
 
+    const plannedAdvances = await this.advances.plannedRecoveries(
+      salaries.map((s) => s.employeeId),
+      this.parseMonthEnd(month),
+    );
+
     const employees = salaries.map((salary) => {
       const base = Number(salary.baseSalary);
       const commission = commissionByAgent[salary.employeeId] ?? 0;
       const gross = base + commission;
-      const netPay = gross - gross * taxRate;
+      const tax = gross * taxRate;
+      const advance = plannedAdvances.get(salary.employeeId);
+      const advanceRecovery = Math.max(0, Math.min(advance?.planned ?? 0, gross - tax));
+      const netPay = gross - tax - advanceRecovery;
       return {
         id: salary.employeeId,
         name: salary.employeeName,
@@ -638,6 +703,8 @@ export class PayrollService {
         baseSalary: base,
         commission,
         grossPay: Number(gross.toFixed(2)),
+        advanceRecovery: Number(advanceRecovery.toFixed(2)),
+        outstandingAdvances: advance?.outstanding ?? 0,
         netPay: Number(netPay.toFixed(2)),
         alreadyInRun: alreadyInRunIds.has(salary.employeeId),
       };
@@ -727,7 +794,7 @@ export class PayrollService {
 
     const totalGross = items.reduce((s, i) => s + Number(i.grossPay), 0);
     const totalDeductions = items.reduce(
-      (s, i) => s + Number(i.taxDeduction) + Number(i.otherDeductions),
+      (s, i) => s + Number(i.taxDeduction) + Number(i.otherDeductions) + Number(i.advanceRecovery),
       0,
     );
     const totalNet = items.reduce((s, i) => s + Number(i.netPay), 0);
@@ -786,6 +853,7 @@ export class PayrollService {
       grossPay: Number(item.grossPay),
       taxDeduction: Number(item.taxDeduction),
       otherDeductions: Number(item.otherDeductions),
+      advanceRecovery: Number(item.advanceRecovery),
       netPay: Number(item.netPay),
       payslipSent: item.payslipSent,
       payslipUrl: item.payslipUrl,

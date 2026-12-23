@@ -1,0 +1,281 @@
+import { DesiredEntry, ProjectionInput, projectLedger } from './ledger-projection';
+import { ACC } from './chart-of-accounts';
+import { computeVat } from '../common/vat.util';
+import { depreciationSchedule } from './depreciation.util';
+
+const d = (s: string) => new Date(`${s}T12:00:00.000Z`);
+const REVENUE_CODES = ['4000', '4010', '4020', '4030', '4040'];
+
+function emptyInput(now = d('2026-06-30')): ProjectionInput {
+  return {
+    now,
+    companyAccountIds: new Set(['bank1']),
+    invoices: [],
+    payments: [],
+    creditNotes: [],
+    directIncome: [],
+    expenses: [],
+    bills: [],
+    payrollRuns: [],
+    advances: [],
+    advanceRecoveries: [],
+    reserveTransactions: [],
+    taxPayments: [],
+    assets: [],
+    companyAccounts: [],
+    manualJournals: [],
+    balanceSheetEntries: [],
+  };
+}
+
+/** Natural debit-minus-credit balance per account code. */
+function balances(entries: DesiredEntry[]) {
+  const b = new Map<string, number>();
+  for (const e of entries) {
+    for (const l of e.lines) b.set(l.accountCode, (b.get(l.accountCode) ?? 0) + l.debit - l.credit);
+  }
+  return (code: string) => Math.round((b.get(code) ?? 0) * 100) / 100;
+}
+const revenue = (entries: DesiredEntry[]) => {
+  const bal = balances(entries);
+  return 0 - REVENUE_CODES.reduce((s, c) => s + bal(c), 0) + 0;
+};
+const expenseTotal = (entries: DesiredEntry[]) =>
+  entries.flatMap((e) => e.lines).filter((l) => l.accountCode.startsWith('5')).reduce((s, l) => s + l.debit - l.credit, 0);
+
+function expectBalanced(entries: DesiredEntry[]) {
+  for (const e of entries) {
+    const dr = e.lines.reduce((s, l) => s + l.debit, 0);
+    const cr = e.lines.reduce((s, l) => s + l.credit, 0);
+    expect(Math.abs(dr - cr)).toBeLessThan(0.005);
+  }
+}
+
+const baseExpense = {
+  vendorName: 'Vendor',
+  category: 'OFFICE' as never,
+  classification: 'OPERATING_EXPENSE' as never,
+  inputVatAmount: 0,
+  inputVatEligible: false,
+  paymentMethod: 'BANK_TRANSFER' as never,
+  accountId: null,
+  billId: null,
+  isPayrollExpense: false,
+  isInternalTransfer: false,
+};
+
+describe('computeVat', () => {
+  it('adds VAT on top for exclusive pricing', () => {
+    expect(computeVat(500000, 18, false)).toEqual({ net: 500000, rate: 18, vat: 90000, gross: 590000 });
+  });
+  it('backs VAT out of inclusive prices without charging it twice', () => {
+    expect(computeVat(590000, 18, true)).toEqual({ net: 500000, rate: 18, vat: 90000, gross: 590000 });
+  });
+  it('always reconciles net + vat = gross to the cent', () => {
+    for (const amt of [1, 99.99, 1234.57, 333333.33]) {
+      const v = computeVat(amt, 18, true);
+      expect(Math.round((v.net + v.vat) * 100)).toBe(Math.round(v.gross * 100));
+    }
+  });
+});
+
+describe('projectLedger', () => {
+  it('posts an invoice net to revenue and VAT to VAT payable (VAT is not revenue)', () => {
+    const input = emptyInput();
+    input.invoices.push({
+      id: 'inv1',
+      invoiceNumber: 'INV-1',
+      clientId: 'c1',
+      status: 'SENT',
+      serviceType: 'retainer',
+      incomeCategory: null,
+      subtotal: 500000,
+      taxAmount: 90000,
+      total: 590000,
+      sentAt: d('2026-03-01'),
+      createdAt: d('2026-03-01'),
+      writtenOffAt: null,
+      updatedAt: d('2026-03-01'),
+    });
+    input.payments.push({ id: 'p1', invoiceId: 'inv1', amount: 590000, method: 'BANK_TRANSFER' as never, accountId: 'bank1', paidAt: d('2026-03-10') });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(revenue(entries)).toBe(500000);
+    expect(bal('4000')).toBe(-500000); // retainer revenue
+    expect(bal(ACC.VAT_PAYABLE)).toBe(-90000);
+    expect(bal(ACC.AR)).toBe(0); // fully paid
+    expect(bal('BANK:bank1')).toBe(590000);
+  });
+
+  it('treats loans as liabilities and capital as equity, never revenue', () => {
+    const input = emptyInput();
+    const di = {
+      description: 'x',
+      clientId: null,
+      vatAmount: 0,
+      paymentMethod: 'BANK_TRANSFER' as never,
+      accountId: 'bank1',
+      category: null,
+      isInternalTransfer: false,
+      date: d('2026-02-01'),
+    };
+    input.directIncome.push({ ...di, id: 'l1', amount: 1000000, incomeCategory: 'LOAN' as never });
+    input.directIncome.push({ ...di, id: 'k1', amount: 2000000, incomeCategory: 'CAPITAL' as never });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(revenue(entries)).toBe(0);
+    expect(bal(ACC.LOANS)).toBe(-1000000);
+    expect(bal(ACC.CAPITAL)).toBe(-2000000);
+    expect(bal('BANK:bank1')).toBe(3000000);
+  });
+
+  it('posts reserve transfers as internal movements with no income or expense', () => {
+    const input = emptyInput();
+    input.reserveTransactions.push(
+      { id: 'r1', reserveAccountId: 'rsv', reserveName: 'Tax', type: 'DEPOSIT', amount: 300000, companyAccountId: 'bank1', transactionDate: d('2026-04-01'), description: 'Set aside' },
+      { id: 'r2', reserveAccountId: 'rsv', reserveName: 'Tax', type: 'WITHDRAWAL', amount: 100000, companyAccountId: 'bank1', transactionDate: d('2026-04-15'), description: 'Use' },
+    );
+    // A legacy reserve-deposit Expense row flagged as internal must be ignored.
+    input.expenses.push({ ...baseExpense, id: 'legacy', amount: 300000, isInternalTransfer: true, date: d('2026-04-01') });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(entries.every((e) => e.sourceType !== 'EXPENSE')).toBe(true);
+    expect(entries.filter((e) => e.sourceType === 'RESERVE_TRANSFER').every((e) => e.cashFlowClass === 'INTERNAL')).toBe(true);
+    expect(bal('RSV:rsv')).toBe(200000);
+    expect(bal('BANK:bank1')).toBe(-200000);
+    expect(expenseTotal(entries)).toBe(0);
+    expect(revenue(entries)).toBe(0);
+  });
+
+  it('books a salary advance as a receivable and recovers it through payroll without a second expense', () => {
+    const input = emptyInput();
+    input.advances.push({ id: 'a1', employeeId: 'u1', employeeName: 'Emp', amount: 100000, status: 'RECOVERED', paymentDate: d('2026-05-05'), paidFromAccountId: 'bank1' });
+    input.payrollRuns.push({
+      id: 'run1',
+      month: '2026-05',
+      status: 'PROCESSED',
+      processedAt: d('2026-05-31'),
+      lineItems: [
+        {
+          id: 'li1',
+          employeeId: 'u1',
+          employeeName: 'Emp',
+          baseSalary: 500000,
+          bonus: 0,
+          commission: 0,
+          grossPay: 500000,
+          taxDeduction: 50000,
+          otherDeductions: 0,
+          advanceRecovery: 100000,
+          netPay: 350000,
+          paymentStatus: 'PAID',
+          paidAt: d('2026-05-31'),
+        },
+      ],
+    });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(expenseTotal(entries)).toBe(500000); // gross salary expensed once; the advance never is
+    expect(bal(ACC.EMPLOYEE_ADVANCES)).toBe(0); // paid then fully recovered
+    expect(bal(ACC.SALARIES_PAYABLE)).toBe(0); // net paid
+    expect(bal(ACC.PAYROLL_DEDUCTIONS)).toBe(-50000);
+    expect(bal('BANK:bank1')).toBe(-100000);
+    expect(bal(ACC.BANK_UNASSIGNED)).toBe(-350000);
+  });
+
+  it('capitalises an asset purchase and depreciates it monthly instead of expensing it', () => {
+    const input = emptyInput(d('2026-12-31'));
+    input.expenses.push({
+      ...baseExpense,
+      id: 'e1',
+      category: 'EQUIPMENT' as never,
+      classification: 'ASSET_PURCHASE' as never,
+      assetCategory: 'EQUIPMENT_MACHINERY' as never,
+      amount: 1200000,
+      accountId: 'bank1',
+      date: d('2026-01-10'),
+    });
+    input.assets.push({
+      id: 'fa1',
+      name: 'Camera',
+      category: 'EQUIPMENT_MACHINERY' as never,
+      purchaseValue: 1200000,
+      salvageValue: 0,
+      purchaseDate: d('2026-01-10'),
+      usefulLifeMonths: 12,
+      depreciationMethod: 'STRAIGHT_LINE' as never,
+      expenseId: 'e1',
+      fundingAccountId: 'bank1',
+      status: 'ACTIVE',
+      disposedAt: null,
+      disposalValue: null,
+      disposalAccountId: null,
+    });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(bal('1500')).toBe(1200000);
+    expect(bal('1590')).toBe(-1200000);
+    expect(bal(ACC.DEPRECIATION)).toBe(1200000);
+    expect(entries.filter((e) => e.sourceType.startsWith('DEPRECIATION')).length).toBe(12);
+    // The only expense is depreciation; the purchase itself is not expensed.
+    expect(expenseTotal(entries)).toBe(1200000);
+  });
+
+  it('splits recoverable input VAT from an operating expense', () => {
+    const input = emptyInput();
+    input.expenses.push({ ...baseExpense, id: 'e2', amount: 118000, inputVatAmount: 18000, inputVatEligible: true, accountId: 'bank1', date: d('2026-03-03') });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(bal(ACC.VAT_RECOVERABLE)).toBe(18000);
+    expect(expenseTotal(entries)).toBe(100000);
+  });
+
+  it('does not double count tax remittance bills (posted once from the tax payment)', () => {
+    const input = emptyInput();
+    input.taxPayments.push({ id: 't1', taxType: 'VAT' as never, authorityName: 'RRA', amount: 90000, accountId: 'bank1', paidAt: d('2026-04-15') });
+    input.bills.push({ id: 'b1', vendorName: 'RRA', category: 'TAX_REMITTANCE', amount: 90000, vatAmount: 0, vatEligible: false, status: 'PAID', paidAt: d('2026-04-15'), createdAt: d('2026-04-15') });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(bal(ACC.VAT_PAYABLE)).toBe(90000);
+    expect(bal('BANK:bank1')).toBe(-90000);
+    expect(expenseTotal(entries)).toBe(0);
+  });
+
+  it('keeps the books balanced (Assets = Liabilities + Equity) and is deterministic', () => {
+    const input = emptyInput();
+    input.companyAccounts.push({ id: 'bank1', name: 'BK', openingBalance: 1000000, openingBalanceDate: d('2026-01-01'), createdAt: d('2026-01-01') });
+    input.expenses.push({ ...baseExpense, id: 'e3', amount: 50000, accountId: 'bank1', date: d('2026-02-02') });
+    const a = projectLedger(input);
+    const b = projectLedger(input);
+    expect(a.map((e) => e.sourceKey)).toEqual(b.map((e) => e.sourceKey));
+    const total = a.flatMap((e) => e.lines).reduce((s, l) => s + l.debit - l.credit, 0);
+    expect(Math.abs(total)).toBeLessThan(0.005);
+    expect(balances(a)('BANK:bank1')).toBe(950000);
+  });
+});
+
+describe('depreciationSchedule', () => {
+  it('stops at salvage value for declining balance', () => {
+    const rows = depreciationSchedule(
+      {
+        purchaseValue: 1000000,
+        salvageValue: 100000,
+        purchaseDate: d('2026-01-01'),
+        usefulLifeMonths: 24,
+        depreciationMethod: 'DECLINING_BALANCE' as never,
+        disposedAt: null,
+      } as never,
+      d('2030-12-31'),
+    );
+    const total = rows.reduce((s, r) => s + r.charge, 0);
+    expect(Math.round(total)).toBe(900000);
+    expect(rows[rows.length - 1].bookValue).toBe(100000);
+  });
+});

@@ -9,6 +9,15 @@ import { Label } from '@/components/ui/label';
 import { useSalesAgents, useUpdateClient } from '@/hooks/useCrm';
 import { useVentureLookup } from '@/hooks/useVentures';
 import type { ClientRecord } from '@cdy/shared';
+import {
+  ClientVatFields,
+  EMPTY_CLIENT_VAT,
+  clientVatFormFrom,
+  clientVatPayload,
+  validateClientVat,
+  type ClientVatForm,
+  type ClientVatRecord,
+} from '@/components/crm/clients/ClientVatFields';
 
 interface EditClientDrawerProps {
   open: boolean;
@@ -38,6 +47,7 @@ export function EditClientDrawer({
     notes: '',
     ventureId: '',
   });
+  const [vat, setVat] = useState<ClientVatForm>({ ...EMPTY_CLIENT_VAT });
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -55,6 +65,7 @@ export function EditClientDrawer({
         notes: client.notes ?? '',
         ventureId: client.ventureId ?? '',
       });
+      setVat(clientVatFormFrom(client as ClientRecord & ClientVatRecord));
       setError('');
     }
   }, [open, client]);
@@ -74,11 +85,16 @@ export function EditClientDrawer({
       setError('Email is required');
       return;
     }
+    const vatError = validateClientVat(vat);
+    if (vatError) {
+      setError(vatError);
+      return;
+    }
     setError('');
     try {
-      await updateClient.mutateAsync({
-        id: client!.id,
-        data: {
+      // Built as a variable: the VAT fields are accepted by UpdateClientDto but
+      // not yet declared on useUpdateClient's input type.
+      const data = {
           companyName: form.companyName || undefined,
           contactName: form.contactName,
           email: form.email,
@@ -90,8 +106,9 @@ export function EditClientDrawer({
           assignedTo: form.assignedTo || undefined,
           notes: form.notes || undefined,
           ventureId: form.ventureId || null,
-        },
-      });
+          ...clientVatPayload(vat, true),
+      };
+      await updateClient.mutateAsync({ id: client!.id, data });
       toast.success('Client updated');
       onClose();
     } catch (err: unknown) {
@@ -196,6 +213,8 @@ export function EditClientDrawer({
               </select>
             </div>
           )}
+
+          <ClientVatFields value={vat} onChange={setVat} />
 
           <div>
             <Label className="text-cdy-muted">Industry</Label>

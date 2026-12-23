@@ -9,16 +9,18 @@ import {
   TrendingUp,
   Scale,
   Landmark,
+  BookOpenText,
+  ReceiptText,
+  Package,
 } from 'lucide-react';
-import {
-  usePlReport,
-  useAgeingReport,
-  useExpenseReport,
-  useCashFlowReport,
-  useBalanceSheetReport,
-} from '@/hooks/useReports';
+import { useAgeingReport, useExpenseReport } from '@/hooks/useReports';
 import { useTaxReport } from '@/hooks/useTax';
-import { useFinanceSummary } from '@/hooks/useFinanceSummary';
+import {
+  useLedgerProfitAndLoss,
+  useLedgerBalanceSheet,
+  useLedgerCashFlowForecast,
+} from '@/hooks/useAccounting';
+import { usePermissions } from '@/context/PermissionContext';
 import { buildPlPresets, currentMonthKey } from '@/lib/reportDates';
 import { formatCurrency } from '@/lib/utils';
 import { downloadReportPdf } from '@/lib/reportPdf';
@@ -31,30 +33,18 @@ const defaultPreset = presets[0];
 
 export default function ReportsLandingPage(): JSX.Element {
   const month = currentMonthKey();
-  const { data: pl } = usePlReport({
+  const { canRead } = usePermissions();
+  const { data: pl } = useLedgerProfitAndLoss({
     from: defaultPreset.from,
     to: defaultPreset.to,
   });
   const { data: ageing } = useAgeingReport({});
   const { data: expenses } = useExpenseReport({ month });
-  const { data: cashFlow } = useCashFlowReport({ weeks: 13 });
-  const { data: balanceSheet } = useBalanceSheetReport();
-  const { data: summary } = useFinanceSummary();
+  const { data: cashFlow } = useLedgerCashFlowForecast(90);
+  const { data: balanceSheet } = useLedgerBalanceSheet();
   const taxFrom = defaultPreset.from;
   const taxTo = defaultPreset.to;
   const { data: taxReport } = useTaxReport({ from: taxFrom, to: taxTo });
-
-  async function downloadPl(): Promise<void> {
-    try {
-      await downloadReportPdf(
-        '/reports/pl/pdf',
-        `CDY-PL-Report-${format(new Date(), 'MMM-yyyy')}.pdf`,
-        { from: defaultPreset.from, to: defaultPreset.to },
-      );
-    } catch {
-      toast.error('Failed to download PDF');
-    }
-  }
 
   async function downloadAgeing(): Promise<void> {
     try {
@@ -80,18 +70,6 @@ export default function ReportsLandingPage(): JSX.Element {
     }
   }
 
-  async function downloadCashFlow(): Promise<void> {
-    try {
-      await downloadReportPdf(
-        '/reports/cashflow/pdf?weeks=13',
-        `CDY-CashFlow-${format(new Date(), 'yyyy-MM-dd')}.pdf`,
-        {},
-      );
-    } catch {
-      toast.error('Failed to download PDF');
-    }
-  }
-
   async function downloadTax(): Promise<void> {
     try {
       await downloadReportPdf(
@@ -104,25 +82,13 @@ export default function ReportsLandingPage(): JSX.Element {
     }
   }
 
-  async function downloadBalanceSheet(): Promise<void> {
-    try {
-      await downloadReportPdf(
-        '/reports/balance-sheet/pdf',
-        `CDY-BalanceSheet-${format(new Date(), 'yyyy-MM-dd')}.pdf`,
-        {},
-      );
-    } catch {
-      toast.error('Failed to download PDF');
-    }
-  }
-
   return (
     <FeatureReadGate feature="finance.reports" featureName="Financial Reports">
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-semibold text-cdy-white">Reports</h1>
         <p className="mt-1 text-sm text-cdy-muted">
-          Financial intelligence for CDY
+          Financial intelligence for CDY — generated from the general ledger
         </p>
       </div>
 
@@ -131,14 +97,39 @@ export default function ReportsLandingPage(): JSX.Element {
           icon={BarChart3}
           iconClass="bg-blue-500/10 text-[var(--cdy-info)]"
           title="Profit & Loss"
-          description="Revenue, costs, and net profit for any period"
+          description="Revenue by income category, expenses and net profit for any period"
           stat={
             pl
-              ? `Net profit: ${formatCurrency(pl.netProfit)}`
+              ? `Net profit (MTD): ${formatCurrency(pl.netProfit)}`
               : 'Loading...'
           }
           viewHref="/finance/reports/pl"
-          onDownload={downloadPl}
+        />
+        <ReportCard
+          icon={Scale}
+          iconClass="bg-green-500/10 text-green-400"
+          title="Balance Sheet"
+          description="Assets, liabilities and equity as of a date"
+          stat={
+            balanceSheet
+              ? `Equity: ${formatCurrency(balanceSheet.equity.totalEquity)}${balanceSheet.balanced ? '' : ' · out of balance'}`
+              : 'Loading...'
+          }
+          badge={balanceSheet && !balanceSheet.balanced ? 'Check' : undefined}
+          viewHref="/finance/reports/balance-sheet"
+        />
+        <ReportCard
+          icon={TrendingUp}
+          iconClass="bg-cdy-red/10 text-cdy-red"
+          title="Cash Flow"
+          description="Cash flow statement and 30 / 60 / 90-day forecast"
+          stat={
+            cashFlow
+              ? `Lowest projected balance: ${formatCurrency(cashFlow.lowestProjectedOperatingBalance)}`
+              : 'Loading...'
+          }
+          badge={cashFlow?.shortfall ? 'Shortfall alert' : undefined}
+          viewHref="/finance/reports/cashflow"
         />
         <ReportCard
           icon={FileText}
@@ -167,37 +158,6 @@ export default function ReportsLandingPage(): JSX.Element {
           onDownload={downloadExpenses}
         />
         <ReportCard
-          icon={TrendingUp}
-          iconClass="bg-cdy-red/10 text-cdy-red"
-          title="Cash Flow Forecast"
-          description="90-day projected cash position"
-          stat={
-            cashFlow
-              ? `Lowest balance: ${formatCurrency(cashFlow.lowestProjectedBalance)}`
-              : 'Loading...'
-          }
-          badge={
-            summary?.cashFlowAlert || cashFlow?.hasShortfall30Days
-              ? 'Shortfall alert'
-              : undefined
-          }
-          viewHref="/finance/reports/cashflow"
-          onDownload={downloadCashFlow}
-        />
-        <ReportCard
-          icon={Scale}
-          iconClass="bg-green-500/10 text-green-400"
-          title="Balance Sheet"
-          description="Assets, liabilities, and equity as of a date"
-          stat={
-            balanceSheet
-              ? `Equity: ${formatCurrency(balanceSheet.equity)}`
-              : 'Loading...'
-          }
-          viewHref="/finance/reports/balance-sheet"
-          onDownload={downloadBalanceSheet}
-        />
-        <ReportCard
           icon={Landmark}
           iconClass="bg-cdy-red/10 text-cdy-red"
           title="Tax Liability"
@@ -215,6 +175,38 @@ export default function ReportsLandingPage(): JSX.Element {
           viewHref="/finance/reports/tax"
           onDownload={downloadTax}
         />
+        <ReportCard
+          icon={BookOpenText}
+          iconClass="bg-sky-500/10 text-sky-400"
+          title="General Ledger"
+          description="Audit trail of every posting, trial balance and manual journals"
+          stat="Journal entries, reversals and opening balances"
+          viewHref="/finance/reports/journal"
+        />
+        {canRead('finance.tax') && (
+          <ReportCard
+            icon={ReceiptText}
+            iconClass="bg-emerald-500/10 text-emerald-400"
+            title="VAT Portal"
+            description="Output and input VAT, net payable, payments and CSV exports"
+            stat="Monthly or quarterly VAT position"
+            viewHref="/finance/vat"
+          />
+        )}
+        {canRead('finance.expenses') && (
+          <ReportCard
+            icon={Package}
+            iconClass="bg-orange-500/10 text-orange-400"
+            title="Asset Register"
+            description="Fixed assets, depreciation schedules and net book value"
+            stat={
+              balanceSheet
+                ? `Fixed assets (NBV): ${formatCurrency(balanceSheet.assets.totals.fixedAssetsNbv)}`
+                : 'Loading...'
+            }
+            viewHref="/finance/assets"
+          />
+        )}
       </div>
     </div>
     </FeatureReadGate>
@@ -240,7 +232,7 @@ function ReportCard({
   statClass?: string;
   badge?: string;
   viewHref: string;
-  onDownload: () => void;
+  onDownload?: () => void;
 }): JSX.Element {
   return (
     <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-6">
@@ -263,9 +255,11 @@ function ReportCard({
         <Button asChild>
           <Link href={viewHref}>View Report</Link>
         </Button>
-        <Button variant="outline" onClick={onDownload}>
-          Download PDF
-        </Button>
+        {onDownload && (
+          <Button variant="outline" onClick={onDownload}>
+            Download PDF
+          </Button>
+        )}
       </div>
     </div>
   );

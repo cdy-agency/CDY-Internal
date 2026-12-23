@@ -15,6 +15,10 @@ import { ventureColorHex } from '@/lib/ventureUtils';
 import { InvoiceStatusBadge } from '@/components/finance/InvoiceStatusBadge';
 import { PermissionGate } from '@/components/PermissionGate';
 import { EditClientDrawer } from '@/components/crm/clients/EditClientDrawer';
+import {
+  DEFAULT_CLIENT_VAT_RATE,
+  type ClientVatRecord,
+} from '@/components/crm/clients/ClientVatFields';
 import api from '@/lib/api';
 import type { ApiResponse } from '@cdy/shared';
 
@@ -278,6 +282,24 @@ export default function ClientDetailPage(): JSX.Element {
               <p>{client.phone ?? '—'}</p>
               <p>{client.country}</p>
               {client.website && <p className="break-words">{client.website}</p>}
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                {(client as ClientVatRecord).vatApplicable ? (
+                  <span className="inline-flex rounded-full border border-green-800 bg-green-900/20 px-2 py-0.5 text-xs font-medium text-green-400">
+                    Pays VAT ·{' '}
+                    {Number((client as ClientVatRecord).vatRate ?? DEFAULT_CLIENT_VAT_RATE)}% ·{' '}
+                    {(client as ClientVatRecord).vatPricing === 'INCLUSIVE'
+                      ? 'VAT-inclusive pricing'
+                      : 'VAT-exclusive pricing'}
+                  </span>
+                ) : (
+                  <span className="inline-flex rounded-full border border-cdy-navy-border bg-cdy-navy px-2 py-0.5 text-xs font-medium text-cdy-muted">
+                    No VAT
+                  </span>
+                )}
+                <span className="text-xs">
+                  TIN: {(client as ClientVatRecord).taxId || '—'}
+                </span>
+              </div>
               <p className="pt-2">
                 Created: {format(new Date(client.createdAt), 'MMM d, yyyy h:mm a')}
               </p>

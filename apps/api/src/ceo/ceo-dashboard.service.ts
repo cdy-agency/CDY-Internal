@@ -142,7 +142,7 @@ export class CeoDashboardService {
       this.sumOutstandingForStatuses(['SENT', 'PARTIALLY_PAID', 'OVERDUE'], cutoff),
       this.sumOutstandingForStatuses(['OVERDUE'], cutoff),
       this.prisma.expense.aggregate({
-        where: { date: { gte: laterOf(monthStart, cutoff), lte: monthEnd }, deletedAt: null },
+        where: { date: { gte: laterOf(monthStart, cutoff), lte: monthEnd }, deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE' },
         _sum: { amount: true },
       }),
       this.prisma.retainerContract.aggregate({
@@ -297,7 +297,7 @@ export class CeoDashboardService {
       this.prisma.projectBudget.count({ where: { isBlocked: true } }),
 
       // ── Reserve ──────────────────────────────────────────────
-      this.prisma.reserveAccount.findFirst({ select: { balance: true, currency: true } }),
+      this.prisma.reserveAccount.aggregate({ where: { isActive: true }, _sum: { balance: true } }),
 
       // ── Finance charts ───────────────────────────────────────
       this.prisma.invoice.groupBy({
@@ -326,7 +326,7 @@ export class CeoDashboardService {
       // payment method" figure, not just the invoice-payment subset of it.
       this.prisma.directIncome.groupBy({
         by: ['paymentMethod'],
-        where: { date: { gte: laterOf(monthStart, cutoff), lte: monthEnd }, deletedAt: null },
+        where: { date: { gte: laterOf(monthStart, cutoff), lte: monthEnd }, deletedAt: null, isInternalTransfer: false },
         _sum: { amount: true },
         _count: { id: true },
       }),
@@ -334,7 +334,7 @@ export class CeoDashboardService {
         by: ['paymentMethod'],
         where: {
           date: { gte: laterOf(monthStart, cutoff), lte: monthEnd },
-          deletedAt: null,
+          deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
           paymentMethod: { not: null },
         },
         _sum: { amount: true },
@@ -352,11 +352,11 @@ export class CeoDashboardService {
         _sum: { amount: true },
       }),
       this.prisma.directIncome.aggregate({
-        where: { deletedAt: null, date: { gte: cutoff ?? undefined } },
+        where: { deletedAt: null, isInternalTransfer: false, date: { gte: cutoff ?? undefined } },
         _sum: { amount: true },
       }),
       this.prisma.expense.aggregate({
-        where: { deletedAt: null, date: { gte: cutoff ?? undefined } },
+        where: { deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE', date: { gte: cutoff ?? undefined } },
         _sum: { amount: true },
       }),
     ]);
@@ -478,8 +478,8 @@ export class CeoDashboardService {
           invoicesByStatus.map((s) => [s.status, s._count.id]),
         ),
         reserve: {
-          balance: Number(reserveAccount?.balance ?? 0),
-          currency: reserveAccount?.currency ?? 'RWF',
+          balance: Number(reserveAccount?._sum.balance ?? 0),
+          currency: 'RWF',
         },
         charts: {
           incomeByService: rawIncomeByService.map((r) => ({

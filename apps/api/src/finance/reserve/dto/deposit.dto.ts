@@ -1,6 +1,12 @@
-import { IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsDateString, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class DepositDto {
+  /** Target reserve account. Optional for backwards compatibility: the
+   *  oldest active reserve account is used when omitted. */
+  @IsOptional()
+  @IsString()
+  reserveAccountId?: string;
+
   @IsNumber()
   @Min(1)
   amount!: number;
@@ -13,4 +19,13 @@ export class DepositDto {
   @IsOptional()
   @IsString()
   reference?: string;
+
+  /** Operating company account (bank / momo / cash) the money leaves. */
+  @IsOptional()
+  @IsString()
+  companyAccountId?: string;
+
+  @IsOptional()
+  @IsDateString()
+  transactionDate?: string;
 }

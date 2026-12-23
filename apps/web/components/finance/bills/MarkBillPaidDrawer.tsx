@@ -13,6 +13,7 @@ import { formatCurrency } from '@/lib/utils';
 import type { ApiResponse, BillRecord } from '@cdy/shared';
 import { PaymentMethod } from '@cdy/shared';
 import type { AxiosError } from 'axios';
+import { CompanyAccountSelect } from '@/components/finance/accounts/CompanyAccountSelect';
 
 const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: PaymentMethod.BANK_TRANSFER, label: 'Bank Transfer' },
@@ -44,6 +45,7 @@ export function MarkBillPaidDrawer({
   const [paidAt, setPaidAt] = useState(todayString());
   const [method, setMethod] = useState<PaymentMethod>(PaymentMethod.BANK_TRANSFER);
   const [reference, setReference] = useState('');
+  const [accountId, setAccountId] = useState('');
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
@@ -51,6 +53,7 @@ export function MarkBillPaidDrawer({
       setPaidAt(todayString());
       setMethod(PaymentMethod.BANK_TRANSFER);
       setReference('');
+      setAccountId('');
       setNotes('');
     }
   }, [open]);
@@ -63,11 +66,13 @@ export function MarkBillPaidDrawer({
         paidAt,
         method,
         reference: reference || undefined,
+        accountId: accountId || undefined,
         notes: notes || undefined,
       });
       toast.success(`Bill for ${bill.vendorName} marked as paid`);
       await queryClient.invalidateQueries({ queryKey: ['bills'] });
       await queryClient.invalidateQueries({ queryKey: ['finance', 'summary'] });
+      await queryClient.invalidateQueries({ queryKey: ['accounting'] });
       await queryClient.invalidateQueries({ queryKey: ['expenses'] });
       onClose();
     } catch (err) {
@@ -137,6 +142,14 @@ export function MarkBillPaidDrawer({
                 ))}
               </select>
             </div>
+
+            <CompanyAccountSelect
+              id="mbp-account"
+              label="Paid From (optional)"
+              value={accountId}
+              onChange={setAccountId}
+              hint="The company bank / mobile-money / cash account the bill was paid from."
+            />
 
             <div className="space-y-2">
               <Label htmlFor="mbp-reference">Reference (optional)</Label>

@@ -28,6 +28,7 @@ import { InfluencerModule } from './influencer/influencer.module';
 import { SalesModule } from './sales/sales.module';
 import { CeoDashboardModule } from './ceo/ceo-dashboard.module';
 import { ItModule } from './it/it.module';
+import { AccountingModule } from './accounting/accounting.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { ItModule } from './it/it.module';
     ScheduleModule.forRoot(),
     CacheModule,
     PrismaModule,
+    AccountingModule,
     RbacModule,
     AuthModule,
     AuditModule,

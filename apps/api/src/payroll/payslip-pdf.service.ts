@@ -61,6 +61,7 @@ export class PayslipPdfService implements OnModuleDestroy {
     const commission = Number(lineItem.commission);
     const bonus = Number(lineItem.bonus);
     const otherDeductions = Number(lineItem.otherDeductions);
+    const advanceRecovery = Number((lineItem as { advanceRecovery?: unknown }).advanceRecovery ?? 0);
 
     const earningsRows = [
       `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">Base Salary</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;">${fmt(Number(lineItem.baseSalary))}</td></tr>`,
@@ -81,6 +82,11 @@ export class PayslipPdfService implements OnModuleDestroy {
       ...(otherDeductions > 0
         ? [
             `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">Other Deductions</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;color:#C41E3A;">−${fmt(otherDeductions)}</td></tr>`,
+          ]
+        : []),
+      ...(advanceRecovery > 0
+        ? [
+            `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">Salary Advance Recovery</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;color:#C41E3A;">−${fmt(advanceRecovery)}</td></tr>`,
           ]
         : []),
     ].join('');
@@ -133,7 +139,7 @@ export class PayslipPdfService implements OnModuleDestroy {
     <tfoot>
       <tr style="font-weight:bold;">
         <td style="padding:10px 12px;border-top:2px solid #e2e8f0;">TOTAL DEDUCTIONS</td>
-        <td style="padding:10px 12px;border-top:2px solid #e2e8f0;text-align:right;color:#C41E3A;">−${fmt(Number(lineItem.taxDeduction) + otherDeductions)}</td>
+        <td style="padding:10px 12px;border-top:2px solid #e2e8f0;text-align:right;color:#C41E3A;">−${fmt(Number(lineItem.taxDeduction) + otherDeductions + advanceRecovery)}</td>
       </tr>
     </tfoot>
   </table>

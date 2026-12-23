@@ -3,6 +3,7 @@ import { LeadSource, PipelineStage, ProposalStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CacheService } from '../cache/cache.service';
 import { CacheKeys, CacheTTL } from '../common/cache-keys';
+import { PipelineMonthlyService } from './reports/pipeline-monthly.service';
 
 const SUMMARY_CACHE_KEY = CacheKeys.CRM_SUMMARY;
 const SUMMARY_TTL_SECONDS = CacheTTL.CRM_SUMMARY;
@@ -13,7 +14,12 @@ export interface CrmSummaryData {
   totalInPipeline: number;
   totalClosedWonThisMonth: number;
   totalClosedLostThisMonth: number;
+  /** All open leads regardless of creation month (cumulative). */
   totalPipelineValue: number;
+  /** Pipeline value for opportunities created this month only (resets monthly). */
+  currentMonthPipelineValue: number;
+  currentMonthActiveOpportunities: number;
+  currentMonthWonValue: number;
   conversionRate: number;
   totalClients: number;
   averageQualityScore: number;
@@ -53,6 +59,7 @@ export class CrmSummaryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cache: CacheService,
+    private readonly pipelineMonthly: PipelineMonthlyService,
   ) {}
 
   async getSummary(): Promise<CrmSummaryData> {
@@ -303,6 +310,8 @@ export class CrmSummaryService {
       pipelineValueByStage[row.stage] = Number(row._sum.estimatedValue ?? 0);
     }
 
+    const monthPipeline = await this.pipelineMonthly.currentMonth();
+
     const summary: CrmSummaryData = {
       totalLeads,
       totalLeadsThisMonth,
@@ -310,6 +319,9 @@ export class CrmSummaryService {
       totalClosedWonThisMonth: closedWonThisMonth,
       totalClosedLostThisMonth: closedLostThisMonth,
       totalPipelineValue: Number(pipelineValueAgg._sum.estimatedValue ?? 0),
+      currentMonthPipelineValue: monthPipeline.pipelineValue,
+      currentMonthActiveOpportunities: monthPipeline.activeOpportunities,
+      currentMonthWonValue: monthPipeline.wonValue,
       conversionRate,
       totalClients,
       averageQualityScore: Math.round(scoreAgg._avg.qualityScore ?? 0),

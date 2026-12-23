@@ -3,452 +3,397 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { useQueryClient } from '@tanstack/react-query';
-import toast from 'react-hot-toast';
-import api from '@/lib/api';
-import { useBalanceSheetReport } from '@/hooks/useReports';
-import { formatCurrency } from '@/lib/utils';
-import { downloadReportPdf } from '@/lib/reportPdf';
+import { AlertTriangle, CheckCircle2, Printer } from 'lucide-react';
+import { useLedgerBalanceSheet, type LedgerLine } from '@/hooks/useAccounting';
+import { formatCurrency, cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { InvoiceTableSkeleton } from '@/components/finance/skeletons/InvoiceTableSkeleton';
-import { cn } from '@/lib/utils';
-import type { BalanceSheetManualEntry } from '@cdy/shared';
 import { FeatureReadGate } from '@/components/FeatureReadGate';
-import { PermissionGate } from '@/components/PermissionGate';
 
-function pctChange(current: number, previous: number): string {
-  if (previous === 0) return current > 0 ? '+100%' : '0%';
-  const change = ((current - previous) / previous) * 100;
-  const sign = change >= 0 ? '+' : '';
-  return `${sign}${change.toFixed(1)}%`;
+function Row({
+  label,
+  amount,
+  indent = 1,
+  muted = false,
+  bold = false,
+  href,
+}: {
+  label: string;
+  amount: number;
+  indent?: 0 | 1 | 2;
+  muted?: boolean;
+  bold?: boolean;
+  href?: string;
+}): JSX.Element {
+  const pad = indent === 0 ? '' : indent === 1 ? 'pl-4' : 'pl-8';
+  return (
+    <div
+      className={cn(
+        'flex items-center justify-between gap-3 py-1 text-sm',
+        bold && 'font-semibold',
+      )}
+    >
+      {href ? (
+        <Link href={href} className={cn(pad, 'text-cdy-muted hover:text-cdy-red')}>
+          {label}
+        </Link>
+      ) : (
+        <span className={cn(pad, muted ? 'text-cdy-dim' : bold ? 'text-cdy-white' : 'text-cdy-muted')}>
+          {label}
+        </span>
+      )}
+      <span
+        className={cn(
+          'font-mono',
+          muted ? 'text-cdy-dim' : 'text-cdy-white',
+          amount < 0 && !muted && 'text-orange-400',
+        )}
+      >
+        {formatCurrency(amount)}
+      </span>
+    </div>
+  );
 }
 
-function EntryModal({
-  type,
-  entry,
-  date,
-  onClose,
-  onSaved,
+function LineGroup({
+  title,
+  lines,
+  emptyLabel,
+  href,
 }: {
-  type: 'ASSET' | 'LIABILITY';
-  entry?: BalanceSheetManualEntry;
-  date: string;
-  onClose: () => void;
-  onSaved: () => void;
-}): JSX.Element {
-  const [label, setLabel] = useState(entry?.label ?? '');
-  const [amount, setAmount] = useState(entry ? String(entry.amount) : '');
-  const [currency, setCurrency] = useState(entry?.currency ?? 'RWF');
-  const [asOfDate, setAsOfDate] = useState(
-    entry ? format(new Date(entry.asOfDate), 'yyyy-MM-dd') : date,
-  );
-  const [notes, setNotes] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  async function save(): Promise<void> {
-    setSaving(true);
-    try {
-      if (entry) {
-        await api.patch(`/reports/balance-sheet/entries/${entry.id}`, {
-          label,
-          amount: parseFloat(amount),
-          currency,
-          asOfDate,
-          notes: notes || undefined,
-        });
-        toast.success('Entry updated');
-      } else {
-        await api.post('/reports/balance-sheet/entries', {
-          type,
-          label,
-          amount: parseFloat(amount),
-          currency,
-          asOfDate,
-          notes: notes || undefined,
-        });
-        toast.success('Entry created');
-      }
-      onSaved();
-      onClose();
-    } catch {
-      /* interceptor */
-    } finally {
-      setSaving(false);
-    }
+  title: string;
+  lines: LedgerLine[];
+  emptyLabel?: string;
+  href?: string;
+}): JSX.Element | null {
+  const total = lines.reduce((s, l) => s + l.amount, 0);
+  if (lines.length === 0) {
+    if (!emptyLabel) return null;
+    return <Row label={`${title} — ${emptyLabel}`} amount={0} muted />;
   }
-
+  if (lines.length === 1) {
+    return <Row label={lines[0].label === title ? title : `${title}: ${lines[0].label}`} amount={lines[0].amount} href={href} />;
+  }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="max-h-[90vh] w-full overflow-y-auto max-w-md rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-6">
-        <h2 className="text-lg font-semibold text-cdy-white">
-          {entry ? 'Edit Entry' : `Add ${type === 'ASSET' ? 'Asset' : 'Liability'}`}
-        </h2>
-        <div className="mt-4 space-y-3">
-          <label className="block text-sm text-cdy-muted">
-            Label
-            <Input value={label} onChange={(e) => setLabel(e.target.value)} className="mt-1" />
-          </label>
-          <label className="block text-sm text-cdy-muted">
-            Amount
-            <Input
-              type="number"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="mt-1"
-            />
-          </label>
-          <label className="block text-sm text-cdy-muted">
-            Currency
-            <Input
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="mt-1"
-            />
-          </label>
-          <label className="block text-sm text-cdy-muted">
-            As of date
-            <Input
-              type="date"
-              value={asOfDate}
-              onChange={(e) => setAsOfDate(e.target.value)}
-              className="mt-1"
-            />
-          </label>
-          <label className="block text-sm text-cdy-muted">
-            Notes
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1" />
-          </label>
-        </div>
-        <div className="mt-6 flex justify-end gap-3">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button
-            className="bg-cdy-red hover:bg-cdy-red/90"
-            disabled={saving}
-            onClick={() => void save()}
-          >
-            Save Entry
-          </Button>
-        </div>
-      </div>
+    <div>
+      <Row label={title} amount={total} href={href} />
+      {lines.map((l) => (
+        <Row key={l.code} label={l.label} amount={l.amount} indent={2} muted />
+      ))}
     </div>
+  );
+}
+
+function Subtotal({ label, amount }: { label: string; amount: number }): JSX.Element {
+  return (
+    <div className="mt-1 flex justify-between border-t border-cdy-navy-border/60 pt-2 text-sm font-medium">
+      <span className="text-cdy-white">{label}</span>
+      <span className="font-mono text-cdy-white">{formatCurrency(amount)}</span>
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: string }): JSX.Element {
+  return (
+    <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wider text-cdy-dim first:mt-0">
+      {children}
+    </h3>
   );
 }
 
 export default function BalanceSheetPage(): JSX.Element {
-  const queryClient = useQueryClient();
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [pdfLoading, setPdfLoading] = useState(false);
-  const [entryModal, setEntryModal] = useState<{
-    type: 'ASSET' | 'LIABILITY';
-    entry?: BalanceSheetManualEntry;
-  } | null>(null);
-  const [deleteEntryId, setDeleteEntryId] = useState<string | null>(null);
-  const [deletingEntry, setDeletingEntry] = useState(false);
+  const { data, isLoading, isError, refetch } = useLedgerBalanceSheet(date || undefined);
 
-  const { data, isLoading, isError } = useBalanceSheetReport(date);
-
-  async function handleDownloadPdf(): Promise<void> {
-    setPdfLoading(true);
-    try {
-      await downloadReportPdf(
-        '/reports/balance-sheet/pdf',
-        `CDY-BalanceSheet-${date}.pdf`,
-        { date },
-      );
-    } catch {
-      toast.error('Failed to download PDF');
-    } finally {
-      setPdfLoading(false);
-    }
-  }
-
-  async function deleteEntry(id: string): Promise<void> {
-    setDeletingEntry(true);
-    try {
-      await api.delete(`/reports/balance-sheet/entries/${id}`);
-      toast.success('Entry deleted');
-      await queryClient.invalidateQueries({ queryKey: ['reports', 'balance-sheet'] });
-      setDeleteEntryId(null);
-    } catch {
-      /* interceptor */
-    } finally {
-      setDeletingEntry(false);
-    }
-  }
-
-  if (isLoading) return <InvoiceTableSkeleton />;
-  if (isError || !data) {
-    return <p className="text-cdy-muted">Failed to load balance sheet.</p>;
-  }
-
-  const prev = data.previousPeriod;
-  const asOfLabel = format(new Date(data.asOf), 'MMM d, yyyy');
-  const prevLabel = prev
-    ? format(
-        new Date(new Date(data.asOf).setFullYear(new Date(data.asOf).getFullYear() - 1)),
-        'MMM d, yyyy',
-      )
-    : '—';
-
-  function changeColor(current: number, previous: number | undefined): string {
-    if (previous === undefined) return 'text-cdy-muted';
-    const change = current - previous;
-    if (change > 0) return 'text-green-400';
-    if (change < 0) return 'text-cdy-red';
-    return 'text-cdy-muted';
-  }
+  const cur = data?.assets.current;
+  const sumLines = (lines: LedgerLine[]): number => lines.reduce((s, l) => s + l.amount, 0);
+  const totalCurrent = cur
+    ? sumLines(cur.cashOnHand) +
+      sumLines(cur.bankBalances) +
+      sumLines(cur.reserveAccounts) +
+      sumLines(cur.accountsReceivable) +
+      sumLines(cur.staffAdvances) +
+      sumLines(cur.vatRecoverable)
+    : 0;
+  const fixedCost = data ? data.assets.fixedAssets.reduce((s, f) => s + f.cost, 0) : 0;
+  const fixedDep = data
+    ? data.assets.fixedAssets.reduce((s, f) => s + f.accumulatedDepreciation, 0)
+    : 0;
 
   return (
     <FeatureReadGate feature="finance.reports" featureName="Financial Reports">
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm text-cdy-muted">
-            <Link href="/finance/reports" className="hover:text-cdy-white">
-              Reports
-            </Link>{' '}
-            / Balance Sheet
-          </p>
-          <h1 className="text-2xl font-semibold text-cdy-white">Balance Sheet</h1>
-        </div>
-        <Button onClick={() => void handleDownloadPdf()} disabled={pdfLoading}>
-          {pdfLoading ? 'Generating...' : 'Download PDF'}
-        </Button>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <label className="text-sm text-cdy-muted">As of</label>
-        <Input
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className="min-w-0 flex-1 sm:w-44 sm:flex-none"
-        />
-      </div>
-
-      {prev && (
-        <div className="overflow-x-auto rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4 text-sm">
-          <div className="grid grid-cols-4 gap-4 font-medium text-cdy-muted">
-            <span />
-            <span className="text-right">{asOfLabel}</span>
-            <span className="text-right">{prevLabel}</span>
-            <span className="text-right">Change</span>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-sm text-cdy-muted">
+              <Link href="/finance/reports" className="hover:text-cdy-white">
+                Reports
+              </Link>{' '}
+              / Balance Sheet
+            </p>
+            <h1 className="text-2xl font-semibold text-cdy-white">Balance Sheet</h1>
+            <p className="mt-1 text-xs text-cdy-muted">
+              Generated automatically from the general ledger.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="text-sm text-cdy-muted" htmlFor="bs-asof">
+              As of
+            </label>
+            <Input
+              id="bs-asof"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="w-44"
+            />
+            <Button variant="outline" onClick={() => window.print()}>
+              <Printer className="h-4 w-4" />
+              Print
+            </Button>
           </div>
         </div>
-      )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4 sm:p-6">
-          <h2 className="mb-4 text-sm font-semibold tracking-wider text-cdy-red">
-            ASSETS
-          </h2>
-          <div className="space-y-3 overflow-x-auto text-sm">
-            <div className="grid min-w-[360px] grid-cols-4 items-center gap-2">
-              <Link
-                href="/finance/ar"
-                className="col-span-2 text-cdy-muted hover:text-cdy-red"
-              >
-                Accounts Receivable (system)
-              </Link>
-              <span className="text-right text-cdy-white">
-                {formatCurrency(data.assets.accountsReceivable)}
-              </span>
-              {prev && (
-                <>
-                  <span className="text-right text-cdy-muted">
-                    {formatCurrency(data.assets.accountsReceivable)}
-                  </span>
-                  <span
+        {isLoading && <InvoiceTableSkeleton />}
+        {isError && (
+          <div className="flex items-center justify-between rounded-lg border border-[var(--cdy-danger)]/30 bg-[var(--cdy-danger)]/10 px-4 py-3">
+            <p className="text-sm text-[var(--cdy-danger)]">Failed to load balance sheet.</p>
+            <button
+              onClick={() => void refetch()}
+              className="text-sm text-cdy-muted underline hover:text-cdy-white"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {data && cur && (
+          <>
+            {/* Balance check */}
+            <div
+              className={cn(
+                'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3',
+                data.balanced
+                  ? 'border-green-500/30 bg-green-950/20'
+                  : 'border-[var(--cdy-danger)]/40 bg-[var(--cdy-danger)]/10',
+              )}
+            >
+              <div className="flex items-center gap-2 text-sm">
+                {data.balanced ? (
+                  <CheckCircle2 className="h-4 w-4 text-green-400" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 text-[var(--cdy-danger)]" />
+                )}
+                <span className={data.balanced ? 'text-green-300' : 'text-[var(--cdy-danger)]'}>
+                  {data.balanced
+                    ? 'Balanced: Assets = Liabilities + Equity'
+                    : `Out of balance by ${formatCurrency(data.difference)}`}
+                </span>
+              </div>
+              <p className="font-mono text-xs text-cdy-muted">
+                {formatCurrency(data.assets.totalAssets)} = {formatCurrency(data.liabilities.totalLiabilities)} +{' '}
+                {formatCurrency(data.equity.totalEquity)}
+              </p>
+            </div>
+
+            {data.warnings.length > 0 && (
+              <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-950/20 px-4 py-3">
+                {data.warnings.map((w) => (
+                  <p key={w} className="flex items-start gap-2 text-sm text-amber-200">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    {w}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                { label: 'Cash & bank (incl. reserves)', value: data.assets.totals.cashAndBank },
+                { label: 'Reserved money', value: data.assets.totals.reserved },
+                { label: 'Operating cash', value: data.assets.totals.operatingCash },
+                { label: 'Fixed assets (NBV)', value: data.assets.totals.fixedAssetsNbv },
+              ].map((c) => (
+                <div
+                  key={c.label}
+                  className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4"
+                >
+                  <p className="text-xs text-cdy-muted">{c.label}</p>
+                  <p
                     className={cn(
-                      'text-right text-xs',
-                      changeColor(
-                        data.assets.accountsReceivable,
-                        data.assets.accountsReceivable,
-                      ),
+                      'mt-1 font-mono text-lg font-semibold',
+                      c.value < 0 ? 'text-orange-400' : 'text-cdy-white',
                     )}
                   >
-                    —
+                    {formatCurrency(c.value)}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+              {/* ASSETS */}
+              <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4 sm:p-6">
+                <h2 className="mb-3 text-sm font-semibold tracking-wider text-cdy-red">ASSETS</h2>
+
+                <SectionTitle>Current assets</SectionTitle>
+                <LineGroup title="Cash on hand" lines={cur.cashOnHand} emptyLabel="none recorded" />
+                {cur.bankBalances.length === 0 ? (
+                  <Row label="Bank accounts — none recorded" amount={0} muted />
+                ) : (
+                  cur.bankBalances.map((l) => <Row key={l.code} label={l.label} amount={l.amount} />)
+                )}
+                {cur.reserveAccounts.map((l) => (
+                  <Row key={l.code} label={l.label} amount={l.amount} />
+                ))}
+                <LineGroup
+                  title="Accounts receivable"
+                  lines={cur.accountsReceivable}
+                  emptyLabel="none"
+                  href="/finance/reports/ageing"
+                />
+                <LineGroup title="Staff advances" lines={cur.staffAdvances} emptyLabel="none" />
+                <LineGroup title="Input VAT recoverable" lines={cur.vatRecoverable} emptyLabel="none" />
+                <Subtotal label="Total current assets" amount={totalCurrent} />
+
+                <SectionTitle>Fixed assets (net book value)</SectionTitle>
+                {data.assets.fixedAssets.length === 0 ? (
+                  <Row label="No fixed assets registered" amount={0} muted />
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[420px] text-sm">
+                        <thead>
+                          <tr className="text-left text-xs text-cdy-dim">
+                            <th className="py-1 pl-4 font-medium">Category</th>
+                            <th className="py-1 text-right font-medium">Cost</th>
+                            <th className="py-1 text-right font-medium">Acc. depreciation</th>
+                            <th className="py-1 text-right font-medium">NBV</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.assets.fixedAssets.map((f) => (
+                            <tr key={f.code}>
+                              <td className="py-1 pl-4 text-cdy-muted">
+                                <Link href="/finance/assets" className="hover:text-cdy-red">
+                                  {f.label}
+                                </Link>
+                              </td>
+                              <td className="py-1 text-right font-mono text-cdy-white">
+                                {formatCurrency(f.cost)}
+                              </td>
+                              <td className="py-1 text-right font-mono text-cdy-muted">
+                                ({formatCurrency(f.accumulatedDepreciation)})
+                              </td>
+                              <td className="py-1 text-right font-mono text-cdy-white">
+                                {formatCurrency(f.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                          {data.assets.fixedAssets.length > 1 && (
+                            <tr className="border-t border-cdy-navy-border/60 text-xs">
+                              <td className="py-1 pl-4 text-cdy-dim">All categories</td>
+                              <td className="py-1 text-right font-mono text-cdy-dim">
+                                {formatCurrency(fixedCost)}
+                              </td>
+                              <td className="py-1 text-right font-mono text-cdy-dim">
+                                ({formatCurrency(fixedDep)})
+                              </td>
+                              <td className="py-1 text-right font-mono text-cdy-dim">
+                                {formatCurrency(data.assets.totals.fixedAssetsNbv)}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+                <Subtotal label="Total fixed assets" amount={data.assets.totals.fixedAssetsNbv} />
+
+                {data.assets.otherAssets.length > 0 && (
+                  <>
+                    <SectionTitle>Other assets</SectionTitle>
+                    {data.assets.otherAssets.map((l) => (
+                      <Row key={l.code} label={l.label} amount={l.amount} />
+                    ))}
+                  </>
+                )}
+
+                <div className="mt-4 flex justify-between border-t-2 border-cdy-navy-border pt-3 font-semibold">
+                  <span className="text-cdy-white">TOTAL ASSETS</span>
+                  <span className="font-mono text-cdy-white">
+                    {formatCurrency(data.assets.totalAssets)}
                   </span>
-                </>
-              )}
-            </div>
-
-            {data.assets.manual.map((entry) => (
-              <div key={entry.id} className="grid min-w-[360px] grid-cols-4 items-center gap-2">
-                <span className="col-span-2 text-cdy-muted">{entry.label}</span>
-                <span className="text-right text-cdy-white">
-                  {formatCurrency(entry.amount)}
-                </span>
-                <PermissionGate feature="finance.reports" action="write">
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      className="text-xs text-cdy-red hover:underline"
-                      onClick={() =>
-                        setEntryModal({ type: 'ASSET', entry })
-                      }
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="text-xs text-cdy-muted hover:underline"
-                      onClick={() => setDeleteEntryId(entry.id)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </PermissionGate>
-              </div>
-            ))}
-
-            <div className="flex justify-between border-t border-cdy-navy-border pt-3 font-semibold">
-              <span className="text-cdy-white">TOTAL ASSETS</span>
-              <span className="text-cdy-white">
-                {formatCurrency(data.assets.totalAssets)}
-              </span>
-            </div>
-            <PermissionGate feature="finance.reports" action="write">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEntryModal({ type: 'ASSET' })}
-              >
-                + Add Asset
-              </Button>
-            </PermissionGate>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4 sm:p-6">
-          <h2 className="mb-4 text-sm font-semibold tracking-wider text-cdy-red">
-            LIABILITIES
-          </h2>
-          <div className="space-y-3 overflow-x-auto text-sm">
-            <div className="flex justify-between">
-              <Link href="/finance/bills" className="text-cdy-muted hover:text-cdy-red">
-                Accounts Payable (system)
-              </Link>
-              <span className="text-cdy-white">
-                {formatCurrency(data.liabilities.accountsPayable)}
-              </span>
-            </div>
-
-            {data.liabilities.manual.map((entry) => (
-              <div key={entry.id} className="flex items-center justify-between">
-                <span className="text-cdy-muted">{entry.label}</span>
-                <div className="flex items-center gap-3">
-                  <span className="text-cdy-white">
-                    {formatCurrency(entry.amount)}
-                  </span>
-                  <PermissionGate feature="finance.reports" action="write">
-                    <button
-                      type="button"
-                      className="text-xs text-cdy-red hover:underline"
-                      onClick={() =>
-                        setEntryModal({ type: 'LIABILITY', entry })
-                      }
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="text-xs text-cdy-muted hover:underline"
-                      onClick={() => setDeleteEntryId(entry.id)}
-                    >
-                      Delete
-                    </button>
-                  </PermissionGate>
                 </div>
               </div>
-            ))}
 
-            <div className="flex justify-between border-t border-cdy-navy-border pt-3 font-semibold">
-              <span className="text-cdy-white">TOTAL LIABILITIES</span>
-              <span className="text-cdy-white">
-                {formatCurrency(data.liabilities.totalLiabilities)}
-              </span>
+              {/* LIABILITIES + EQUITY */}
+              <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4 sm:p-6">
+                <h2 className="mb-3 text-sm font-semibold tracking-wider text-cdy-red">LIABILITIES</h2>
+                <LineGroup title="Bank loans" lines={data.liabilities.bankLoans} emptyLabel="none" />
+                <LineGroup
+                  title="Supplier payables"
+                  lines={data.liabilities.supplierPayables}
+                  emptyLabel="none"
+                  href="/finance/bills"
+                />
+                <LineGroup title="Salaries payable" lines={data.liabilities.salariesPayable} emptyLabel="none" />
+                <LineGroup
+                  title="Payroll deductions (PAYE, RSSB…)"
+                  lines={data.liabilities.payrollDeductions}
+                  emptyLabel="none"
+                />
+                <LineGroup
+                  title="VAT payable"
+                  lines={data.liabilities.vatPayable}
+                  emptyLabel="none"
+                  href="/finance/vat"
+                />
+                <LineGroup title="Other liabilities" lines={data.liabilities.otherLiabilities} />
+                <div className="mt-2 flex justify-between border-t-2 border-cdy-navy-border pt-3 font-semibold">
+                  <span className="text-cdy-white">TOTAL LIABILITIES</span>
+                  <span className="font-mono text-cdy-white">
+                    {formatCurrency(data.liabilities.totalLiabilities)}
+                  </span>
+                </div>
+
+                <h2 className="mb-3 mt-8 text-sm font-semibold tracking-wider text-cdy-red">EQUITY</h2>
+                <Row label="Owner's capital" amount={data.equity.ownersCapital} />
+                <Row label="Opening balances" amount={data.equity.openingBalances} />
+                <Row label="Retained earnings (prior years)" amount={data.equity.retainedEarnings} />
+                <Row label="Current year profit" amount={data.equity.currentYearProfit} />
+                <Row label="Accumulated profits" amount={data.equity.accumulatedProfits} muted />
+                <div className="mt-2 flex justify-between border-t-2 border-cdy-navy-border pt-3 font-semibold">
+                  <span className="text-cdy-white">TOTAL EQUITY</span>
+                  <span
+                    className={cn(
+                      'font-mono',
+                      data.equity.totalEquity < 0 ? 'text-orange-400' : 'text-cdy-white',
+                    )}
+                  >
+                    {formatCurrency(data.equity.totalEquity)}
+                  </span>
+                </div>
+
+                <div className="mt-6 flex justify-between rounded-md bg-cdy-navy px-3 py-3 font-semibold">
+                  <span className="text-cdy-white">LIABILITIES + EQUITY</span>
+                  <span className="font-mono text-cdy-white">
+                    {formatCurrency(data.totalLiabilitiesAndEquity)}
+                  </span>
+                </div>
+              </div>
             </div>
-            {prev && (
-              <p className="text-xs text-cdy-muted">
-                YoY change:{' '}
-                <span
-                  className={changeColor(
-                    data.liabilities.totalLiabilities,
-                    prev.totalLiabilities,
-                  )}
-                >
-                  {pctChange(
-                    data.liabilities.totalLiabilities,
-                    prev.totalLiabilities,
-                  )}
-                </span>
-              </p>
-            )}
-            <PermissionGate feature="finance.reports" action="write">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEntryModal({ type: 'LIABILITY' })}
-              >
-                + Add Liability
-              </Button>
-            </PermissionGate>
-          </div>
-        </div>
-      </div>
 
-      <div
-        className={cn(
-          'rounded-lg p-6 text-center',
-          data.equity >= 0 ? 'bg-cdy-navy' : 'bg-cdy-red-light',
-        )}
-      >
-        <p className="text-sm text-cdy-muted">NET EQUITY (Assets − Liabilities)</p>
-        <p
-          className={cn(
-            'mt-2 text-3xl font-bold',
-            data.equity >= 0 ? 'text-green-400' : 'text-cdy-red',
-          )}
-        >
-          {formatCurrency(data.equity)}
-        </p>
-        {prev && (
-          <p className="mt-2 text-sm text-cdy-muted">
-            vs prior year:{' '}
-            <span className={changeColor(data.equity, prev.equity)}>
-              {pctChange(data.equity, prev.equity)}
-            </span>
-          </p>
+            <p className="text-xs text-cdy-dim">
+              As of {format(new Date(data.asOf), 'MMMM d, yyyy')}. Reserve accounts are part of cash
+              & bank but are not available operating cash. Fixed assets are shown at cost less
+              accumulated depreciation.
+            </p>
+          </>
         )}
       </div>
-
-      {entryModal && (
-        <EntryModal
-          type={entryModal.type}
-          entry={entryModal.entry}
-          date={date}
-          onClose={() => setEntryModal(null)}
-          onSaved={() =>
-            void queryClient.invalidateQueries({
-              queryKey: ['reports', 'balance-sheet'],
-            })
-          }
-        />
-      )}
-
-      <ConfirmDialog
-        open={deleteEntryId !== null}
-        title="Delete this entry?"
-        description="The manual balance sheet entry will be removed. This cannot be undone."
-        confirmLabel="Delete"
-        isLoading={deletingEntry}
-        onConfirm={() => deleteEntryId && void deleteEntry(deleteEntryId)}
-        onCancel={() => setDeleteEntryId(null)}
-      />
-    </div>
     </FeatureReadGate>
   );
 }

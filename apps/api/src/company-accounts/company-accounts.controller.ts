@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Delete, Body, Param, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, HttpStatus } from '@nestjs/common';
+import { SetOpeningBalanceDto } from './dto/set-opening-balance.dto';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { CompanyAccountsService } from './company-accounts.service';
 import { CreateCompanyAccountDto } from './dto/create-company-account.dto';
@@ -36,6 +37,14 @@ export class CompanyAccountsController {
   ) {
     const data = await this.companyAccountsService.create(dto, user.sub);
     return { data, message: 'Company account created', statusCode: HttpStatus.CREATED };
+  }
+
+  @Patch(':id/opening-balance')
+  @RequirePermission('finance.accounts', 'write')
+  @ApiOperation({ summary: 'Set the opening balance of a company account (posted to the ledger)' })
+  async setOpeningBalance(@Param('id') id: string, @Body() dto: SetOpeningBalanceDto) {
+    const data = await this.companyAccountsService.setOpeningBalance(id, dto.openingBalance, dto.openingBalanceDate);
+    return { data, message: 'Opening balance updated', statusCode: HttpStatus.OK };
   }
 
   @Delete(':id')

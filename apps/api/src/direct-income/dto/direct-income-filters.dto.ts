@@ -1,5 +1,5 @@
 import { IsOptional, IsString, IsEnum, IsNumberString, IsDateString } from 'class-validator';
-import { PaymentMethod } from '@prisma/client';
+import { IncomeCategory, PaymentMethod } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsNumber, Min } from 'class-validator';
 
@@ -19,6 +19,10 @@ export class DirectIncomeFiltersDto {
   @IsOptional()
   @IsString()
   category?: string;
+
+  @IsOptional()
+  @IsEnum(IncomeCategory)
+  incomeCategory?: IncomeCategory;
 
   @IsOptional()
   @IsDateString()

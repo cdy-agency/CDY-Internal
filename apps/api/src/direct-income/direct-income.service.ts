@@ -11,6 +11,7 @@ import { AuditContext } from '../common/audit/audit.context';
 import { CreateDirectIncomeDto } from './dto/create-direct-income.dto';
 import { UpdateDirectIncomeDto } from './dto/update-direct-income.dto';
 import { DirectIncomeFiltersDto } from './dto/direct-income-filters.dto';
+import { INCOME_CATEGORY_LABELS } from '../accounting/income-category.util';
 
 @Injectable()
 export class DirectIncomeService {
@@ -21,7 +22,25 @@ export class DirectIncomeService {
     private readonly auditService: AuditService,
   ) {}
 
+  private async validateRefs(dto: Partial<CreateDirectIncomeDto>, amount?: number) {
+    if (dto.accountId) {
+      const acc = await this.prisma.companyAccount.findFirst({ where: { id: dto.accountId } });
+      if (!acc) throw new BadRequestException('Company account not found');
+    }
+    if (dto.projectId) {
+      const project = await this.prisma.project.findFirst({ where: { id: dto.projectId } });
+      if (!project) throw new BadRequestException('Project not found');
+    }
+    if (dto.vatAmount !== undefined && amount !== undefined && dto.vatAmount >= amount) {
+      throw new BadRequestException('VAT amount must be less than the gross amount');
+    }
+    if (dto.vatAmount && dto.incomeCategory && ['LOAN', 'CAPITAL'].includes(dto.incomeCategory)) {
+      throw new BadRequestException('Loans and capital injections do not carry VAT');
+    }
+  }
+
   async create(dto: CreateDirectIncomeDto, userId: string, auditCtx: AuditContext) {
+    await this.validateRefs(dto, dto.amount);
     if (dto.clientId) {
       const client = await this.prisma.client.findFirst({
         where: { id: dto.clientId, deletedAt: null },
@@ -42,6 +61,10 @@ export class DirectIncomeService {
         category: dto.category ?? null,
         date: dto.date ? new Date(dto.date) : new Date(),
         notes: dto.notes ?? null,
+        incomeCategory: dto.incomeCategory ?? null,
+        accountId: dto.accountId ?? null,
+        projectId: dto.projectId ?? null,
+        vatAmount: dto.vatAmount ?? 0,
         createdBy: userId,
       } as any,
       include: {
@@ -79,6 +102,13 @@ export class DirectIncomeService {
       throw new BadRequestException('Only the creator can edit this record');
     }
 
+    await this.validateRefs(
+      { ...dto, incomeCategory: dto.incomeCategory ?? existing.incomeCategory ?? undefined },
+      dto.amount ?? Number(existing.amount),
+    );
+    if (existing.isInternalTransfer) {
+      throw new BadRequestException('Reserve transfer records are managed from the Reserve page');
+    }
     if (dto.clientId) {
       const client = await this.prisma.client.findFirst({
         where: { id: dto.clientId, deletedAt: null },
@@ -103,6 +133,10 @@ export class DirectIncomeService {
         ...(dto.category !== undefined && { category: dto.category }),
         ...(dto.date !== undefined && { date: new Date(dto.date) }),
         ...(dto.notes !== undefined && { notes: dto.notes }),
+        ...(dto.incomeCategory !== undefined && { incomeCategory: dto.incomeCategory }),
+        ...(dto.accountId !== undefined && { accountId: dto.accountId || null }),
+        ...(dto.projectId !== undefined && { projectId: dto.projectId || null }),
+        ...(dto.vatAmount !== undefined && { vatAmount: dto.vatAmount }),
       } as any,
       include: {
         client: { select: { id: true, companyName: true, contactName: true } },
@@ -135,6 +169,7 @@ export class DirectIncomeService {
     if (filters.ventureId) (where as any).ventureId = filters.ventureId;
     if (filters.paymentMethod) where.paymentMethod = filters.paymentMethod;
     if (filters.category) where.category = { contains: filters.category, mode: 'insensitive' };
+    if (filters.incomeCategory) where.incomeCategory = filters.incomeCategory;
 
     if (filters.dateFrom || filters.dateTo) {
       where.date = {};
@@ -166,7 +201,7 @@ export class DirectIncomeService {
     const monthAgg = await this.prisma.directIncome.aggregate({
       _sum: { amount: true },
       _count: true,
-      where: { deletedAt: null, date: { gte: monthStart } },
+      where: { deletedAt: null, isInternalTransfer: false, date: { gte: monthStart } },
     });
 
     return {
@@ -218,6 +253,7 @@ export class DirectIncomeService {
     const records = await this.prisma.directIncome.findMany({
       where: {
         deletedAt: null,
+        isInternalTransfer: false,
         date: { gte: start, lt: end },
       },
       select: { amount: true, date: true, category: true },
@@ -255,6 +291,12 @@ export class DirectIncomeService {
       paymentMethod: record.paymentMethod,
       reference: record.reference,
       category: record.category,
+      incomeCategory: record.incomeCategory,
+      incomeCategoryLabel: record.incomeCategory ? INCOME_CATEGORY_LABELS[record.incomeCategory] : null,
+      accountId: record.accountId,
+      projectId: record.projectId,
+      vatAmount: Number(record.vatAmount ?? 0),
+      isInternalTransfer: record.isInternalTransfer,
       date: record.date.toISOString(),
       notes: record.notes,
       createdBy: record.createdBy,

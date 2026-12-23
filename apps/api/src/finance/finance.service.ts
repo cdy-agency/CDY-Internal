@@ -224,7 +224,7 @@ export class FinanceService {
         by: ['category'],
         where: {
           date: { gte: laterOf(currentMonthStart, cutoff), lte: currentMonthEnd },
-          deletedAt: null,
+          deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
         },
         _sum: { amount: true },
         _count: { id: true },
@@ -309,7 +309,7 @@ export class FinanceService {
       await Promise.all([
         this.prisma.directIncome.aggregate({
           _sum: { amount: true },
-          where: { deletedAt: null, date: { gte: laterOf(currentMonthStart, cutoff), lte: currentMonthEnd } },
+          where: { deletedAt: null, isInternalTransfer: false, date: { gte: laterOf(currentMonthStart, cutoff), lte: currentMonthEnd } },
         }),
         this.prisma.bill.findMany({
           where: {
@@ -328,7 +328,7 @@ export class FinanceService {
             this.sumPayments(s, e, cutoff),
             this.prisma.directIncome.aggregate({
               _sum: { amount: true },
-              where: { deletedAt: null, date: { gte: laterOf(s, cutoff), lte: e } },
+              where: { deletedAt: null, isInternalTransfer: false, date: { gte: laterOf(s, cutoff), lte: e } },
             }).then((r) => this.toNumber(r._sum.amount)),
             this.sumExpenses(s, e, cutoff),
             s,
@@ -368,7 +368,7 @@ export class FinanceService {
         this.sumPayments(rangeStart, rangeEnd),
         this.prisma.directIncome.aggregate({
           _sum: { amount: true },
-          where: { deletedAt: null, date: { gte: rangeStart, lte: rangeEnd } },
+          where: { deletedAt: null, isInternalTransfer: false, date: { gte: rangeStart, lte: rangeEnd } },
         }),
         this.sumExpenses(rangeStart, rangeEnd),
       ]);
@@ -524,7 +524,7 @@ export class FinanceService {
     const result = await this.prisma.expense.aggregate({
       _sum: { amount: true },
       where: {
-        deletedAt: null,
+        deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
         date: { gte: laterOf(start, cutoff), lte: end },
       },
     });
@@ -776,7 +776,7 @@ export class FinanceService {
   ): Promise<Array<{ category: string; amount: number }>> {
     const rows = await this.prisma.expense.groupBy({
       by: ['category'],
-      where: { deletedAt: null, date: { gte: laterOf(start, cutoff), lte: end } },
+      where: { deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE', date: { gte: laterOf(start, cutoff), lte: end } },
       _sum: { amount: true },
       orderBy: { _sum: { amount: 'desc' } },
     });
@@ -880,7 +880,7 @@ export class FinanceService {
         },
       }),
       this.prisma.directIncome.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, isInternalTransfer: false },
         orderBy: { date: 'desc' },
         take: limit,
         select: {
@@ -921,7 +921,7 @@ export class FinanceService {
 
   private async getRecentExpenses(limit: number) {
     const expenses = await (this.prisma.expense.findMany as (args: unknown) => Promise<Array<Record<string, unknown>>>)({
-      where: { deletedAt: null },
+      where: { deletedAt: null, isInternalTransfer: false },
       orderBy: { date: 'desc' },
       take: limit,
       select: {

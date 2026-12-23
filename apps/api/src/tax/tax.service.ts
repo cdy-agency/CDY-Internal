@@ -229,6 +229,8 @@ export class TaxService {
         periodFrom: new Date(dto.periodFrom),
         periodTo: new Date(dto.periodTo),
         notes: dto.notes,
+        taxType: dto.taxType ?? 'VAT',
+        accountId: dto.accountId ?? null,
         createdBy: userId,
       },
     });

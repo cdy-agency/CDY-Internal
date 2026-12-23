@@ -123,7 +123,7 @@ export class InvoicePdfService implements OnModuleDestroy {
     const taxRow =
       Number(invoice.taxRate) > 0
         ? `<tr>
-            <td style="padding:6px 16px;text-align:right;font-size:13px;color:#475569;">Tax (${Number(invoice.taxRate)}%)</td>
+            <td style="padding:6px 16px;text-align:right;font-size:13px;color:#475569;">VAT (${Number(invoice.taxRate)}%${(invoice as { vatInclusive?: boolean }).vatInclusive ? ', included' : ''})</td>
             <td style="padding:6px 16px;text-align:right;font-size:13px;color:#475569;">${fmt(Number(invoice.taxAmount))}</td>
            </tr>`
         : '';
@@ -217,7 +217,7 @@ export class InvoicePdfService implements OnModuleDestroy {
     <div style="width:300px;">
       <table style="width:100%;border-collapse:collapse;">
         <tr>
-          <td style="padding:6px 16px;text-align:right;font-size:13px;color:#475569;">Subtotal</td>
+          <td style="padding:6px 16px;text-align:right;font-size:13px;color:#475569;">${(invoice as { vatInclusive?: boolean }).vatInclusive && Number(invoice.taxRate) > 0 ? 'Amount excl. VAT' : 'Subtotal'}</td>
           <td style="padding:6px 16px;text-align:right;font-size:13px;color:#1e293b;">${fmt(Number(invoice.subtotal))}</td>
         </tr>
         ${taxRow}

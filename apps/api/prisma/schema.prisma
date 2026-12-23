@@ -32,6 +32,7 @@ model User {
   employee         Employee?
   payrollLineItems PayrollLineItem[]  @relation("EmployeePayroll")
   directIncomes    DirectIncome[]
+  salaryAdvances   SalaryAdvance[]    @relation("EmployeeSalaryAdvances")
 
   @@index([roleId])
   @@index([deletedAt])
@@ -141,6 +142,12 @@ model Invoice {
   serviceType        String            @default("general")
   taxRateId          String?
   retainerContractId String?
+  /// Income source for revenue tracking. Null on legacy rows: the ledger
+  /// derives it from serviceType (see ledger income-category mapping).
+  incomeCategory     IncomeCategory?
+  /// True when line-item prices were entered VAT-inclusive; subtotal and
+  /// taxAmount are then backed out of the gross so VAT is never added twice.
+  vatInclusive       Boolean           @default(false)
   createdBy          String
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
@@ -246,6 +253,10 @@ model CompanyAccount {
   accountNumber String?
   currency      String?
   isActive      Boolean            @default(true)
+  /// Balance held in this account before the system started recording its
+  /// movements. Posted to the ledger against Opening Balance Equity.
+  openingBalance     Decimal       @default(0) @db.Decimal(14, 2)
+  openingBalanceDate DateTime?
   createdBy     String
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
@@ -282,6 +293,23 @@ model Expense {
   payrollRunId        String?
   paymentMethod       PaymentMethod?
   paymentReference    String?
+  /// OPERATING_EXPENSE hits the P&L; ASSET_PURCHASE is capitalised into the
+  /// fixed-asset register and depreciated instead.
+  classification      ExpenseClassification @default(OPERATING_EXPENSE)
+  /// Company account the money left from (optional; falls back to method).
+  accountId           String?
+  /// Set when this expense is the settlement of a supplier bill: the bill
+  /// already recognised the cost, so this row only clears the payable.
+  billId              String?
+  /// Input VAT included in `amount`. Only recoverable when inputVatEligible
+  /// (valid EBM/VAT invoice on file).
+  inputVatAmount      Decimal         @default(0) @db.Decimal(12, 2)
+  inputVatEligible    Boolean         @default(false)
+  supplierInvoiceNumber String?
+  supplierTin         String?
+  /// Legacy rows written by the old reserve-deposit flow. Money moved into a
+  /// reserve is an internal transfer, never an expense.
+  isInternalTransfer  Boolean         @default(false)
   createdBy           String
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
@@ -290,8 +318,11 @@ model Expense {
   creator    User        @relation(fields: [createdBy], references: [id])
   venture    Venture?    @relation(fields: [ventureId], references: [id])
   payrollRun PayrollRun? @relation(fields: [payrollRunId], references: [id])
+  asset      FixedAsset?
 
   @@index([category])
+  @@index([classification])
+  @@index([billId])
   @@index([date])
   @@index([projectId])
   @@index([ventureId])
@@ -310,6 +341,27 @@ enum ExpenseCategory {
   INFLUENCER_PAYMENT
   LOAN
   OTHER
+  RENT
+  UTILITIES
+  EQUIPMENT_RENTAL
+}
+
+enum ExpenseClassification {
+  OPERATING_EXPENSE
+  ASSET_PURCHASE
+}
+
+/// Where money received came from. Revenue categories feed the P&L;
+/// LOAN / CAPITAL / OTHER_INFLOW are cash inflows that are NOT revenue.
+enum IncomeCategory {
+  RETAINER
+  NON_RETAINER
+  SOFTWARE
+  PRODUCTION_EVENTS
+  OTHER_BUSINESS
+  LOAN
+  CAPITAL
+  OTHER_INFLOW
 }
 
 model Bill {
@@ -323,6 +375,11 @@ model Bill {
   paidAt        DateTime?
   attachmentUrl String?
   notes         String?
+  /// Input VAT included in `amount` (supplier invoice). Recoverable only
+  /// when vatEligible.
+  vatAmount     Decimal    @default(0) @db.Decimal(12, 2)
+  vatEligible   Boolean    @default(false)
+  supplierInvoiceNumber String?
   instalmentId  String?    @unique
   createdBy     String
   createdAt     DateTime   @default(now())
@@ -458,6 +515,12 @@ model CashFlowAdjustment {
   amount    Decimal   @db.Decimal(12, 2)
   direction String
   date      DateTime
+  /// Forecast bucket: RENT, UTILITIES, SUPPLIER, LOAN_REPAYMENT, VAT,
+  /// SALARIES, PROJECT, OTHER.
+  category   String    @default("OTHER")
+  /// NONE (one-off) or MONTHLY (repeats on the same day until endDate).
+  recurrence String    @default("NONE")
+  endDate    DateTime?
   createdBy String
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -633,8 +696,16 @@ model TaxRate {
   @@index([deletedAt])
 }
 
+enum TaxType {
+  VAT
+  PAYE
+  OTHER
+}
+
 model TaxPayment {
   id            String    @id @default(cuid())
+  taxType       TaxType   @default(VAT)
+  accountId     String?
   authorityName String
   amount        Decimal   @db.Decimal(12, 2)
   currency      String    @default("RWF")
@@ -819,6 +890,8 @@ model PayrollLineItem {
   grossPay         Decimal                      @db.Decimal(12, 2)
   taxDeduction     Decimal                      @default(0) @db.Decimal(12, 2)
   otherDeductions  Decimal                      @default(0) @db.Decimal(12, 2)
+  /// Salary advance recovered from this pay slip (shown as its own line).
+  advanceRecovery  Decimal                      @default(0) @db.Decimal(12, 2)
   netPay           Decimal                      @db.Decimal(12, 2)
   payslipSent      Boolean                      @default(false)
   payslipUrl       String?
@@ -975,6 +1048,16 @@ model DirectIncome {
   paymentMethod PaymentMethod @default(CASH)
   reference     String?
   category      String?
+  /// Structured income source. Loans/capital/other inflows are cash but not
+  /// revenue. Null on legacy rows (derived from `category` text).
+  incomeCategory IncomeCategory?
+  /// Company account the money landed in (optional; falls back to method).
+  accountId     String?
+  projectId     String?
+  /// Output VAT included in `amount` (when the receipt was VAT-able).
+  vatAmount     Decimal       @default(0) @db.Decimal(12, 2)
+  /// Legacy rows written by the old reserve-withdrawal flow.
+  isInternalTransfer Boolean  @default(false)
   date          DateTime      @default(now())
   notes         String?
   createdBy     String
@@ -1019,6 +1102,12 @@ model Client {
   serviceValue    Decimal?       @db.Decimal(12, 2)
   serviceCurrency String?        @default("RWF")
 
+  // VAT configuration — carried into invoices and retainer billing.
+  vatApplicable Boolean        @default(false)
+  vatRate       Decimal        @default(18) @db.Decimal(5, 2)
+  vatPricing    VatPricingMode @default(EXCLUSIVE)
+  taxId         String?
+
   // Links to auto-created service records in the respective modules
   softwareProjectId    String?
   brandingProjectId    String?
@@ -1052,6 +1141,11 @@ model Client {
 enum ClientType {
   COMPANY
   INDIVIDUAL
+}
+
+enum VatPricingMode {
+  EXCLUSIVE
+  INCLUSIVE
 }
 
 enum ClientService {
@@ -2596,18 +2690,36 @@ model CronLog {
   @@index([jobName, startedAt])
 }
 
-// ─── Reserve Fund ──────────────────────────────────────────────
+// ─── Reserve Accounts ──────────────────────────────────────────
+// Money set aside from operating cash. Moving money in/out is an internal
+// transfer (never income or expense). `balance` is a cached running total;
+// the ledger is the source of truth for reports.
+
+enum ReserveCategory {
+  EMERGENCY
+  EQUIPMENT
+  TAX
+  GENERAL_SAVINGS
+  OTHER
+}
 
 model ReserveAccount {
-  id        String   @id @default(cuid())
-  name      String   @default("CDY Company Reserve")
-  balance   Decimal  @default(0) @db.Decimal(12, 2)
-  currency  String   @default("RWF")
-  notes     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String          @id @default(cuid())
+  name        String          @default("CDY Company Reserve")
+  category    ReserveCategory @default(GENERAL_SAVINGS)
+  description String?
+  balance     Decimal         @default(0) @db.Decimal(12, 2)
+  currency    String          @default("RWF")
+  notes       String?
+  isActive    Boolean         @default(true)
+  createdBy   String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  deletedAt   DateTime?
 
   transactions ReserveTransaction[]
+
+  @@index([deletedAt])
 }
 
 model ReserveTransaction {
@@ -2618,6 +2730,10 @@ model ReserveTransaction {
   balanceAfter     Decimal     @db.Decimal(12, 2)
   description      String
   reference        String?
+  /// Operating company account the money moved from (deposit) or back to
+  /// (withdrawal). Null = unassigned bank / mobile money.
+  companyAccountId String?
+  transactionDate  DateTime    @default(now())
   createdBy        String
   createdAt        DateTime    @default(now())
 
@@ -2625,10 +2741,245 @@ model ReserveTransaction {
 
   @@index([reserveAccountId])
   @@index([createdAt])
+  @@index([transactionDate])
   @@index([type])
 }
 
 enum ReserveType {
   DEPOSIT
   WITHDRAWAL
+}
+
+// ─── Central double-entry ledger ───────────────────────────────
+// Every financial record in the system (invoice, payment, income, expense,
+// bill, payroll, reserve transfer, tax payment, asset, advance, manual
+// journal) is projected into exactly one balanced JournalEntry, keyed by
+// `sourceKey`. Edits post a REVERSAL of the previous version plus a new
+// POSTING; deletions post a reversal only — so history is never rewritten
+// and every report reconciles to the same ledger.
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum JournalEntryKind {
+  POSTING
+  REVERSAL
+}
+
+model LedgerAccount {
+  id               String            @id @default(cuid())
+  code             String            @unique
+  name             String
+  type             LedgerAccountType
+  /// Finer grouping used by reports, e.g. CASH, BANK, RESERVE, RECEIVABLE,
+  /// FIXED_ASSET, VAT_PAYABLE, LOAN, REVENUE, OPEX, DEPRECIATION...
+  subtype          String
+  isSystem         Boolean           @default(true)
+  isActive         Boolean           @default(true)
+  companyAccountId String?           @unique
+  reserveAccountId String?           @unique
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  lines JournalLine[]
+
+  @@index([type])
+  @@index([subtype])
+}
+
+model JournalEntry {
+  id            String           @id @default(cuid())
+  date          DateTime
+  description   String
+  sourceType    String
+  sourceId      String
+  sourceKey     String
+  version       Int              @default(1)
+  kind          JournalEntryKind @default(POSTING)
+  /// OPERATING | INVESTING | FINANCING | INTERNAL (reserve transfers) | NONE
+  cashFlowClass String           @default("NONE")
+  cashFlowLabel String?
+  fingerprint   String
+  reversalOfId  String?          @unique
+  supersededAt  DateTime?
+  postedBy      String           @default("system")
+  createdAt     DateTime         @default(now())
+
+  lines      JournalLine[]
+  reversalOf JournalEntry?  @relation("JournalReversal", fields: [reversalOfId], references: [id])
+  reversedBy JournalEntry?  @relation("JournalReversal")
+
+  @@unique([sourceKey, version, kind])
+  @@index([date])
+  @@index([sourceType, sourceId])
+  @@index([sourceKey])
+  @@index([supersededAt])
+}
+
+model JournalLine {
+  id             String          @id @default(cuid())
+  entryId        String
+  accountId      String
+  debit          Decimal         @default(0) @db.Decimal(14, 2)
+  credit         Decimal         @default(0) @db.Decimal(14, 2)
+  memo           String?
+  /// Dimension used to filter revenue / income by source.
+  incomeCategory IncomeCategory?
+  clientId       String?
+  employeeId     String?
+
+  entry   JournalEntry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account LedgerAccount @relation(fields: [accountId], references: [id])
+
+  @@index([entryId])
+  @@index([accountId])
+  @@index([incomeCategory])
+}
+
+/// User-entered balanced journal (opening balances, legacy loans,
+/// corrections). `lines` = [{ accountCode, debit, credit, memo }].
+model ManualJournal {
+  id          String    @id @default(cuid())
+  date        DateTime
+  description String
+  reference   String?
+  lines       Json
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  @@index([date])
+  @@index([deletedAt])
+}
+
+// ─── Fixed asset register ──────────────────────────────────────
+
+enum AssetCategory {
+  EQUIPMENT_MACHINERY
+  FURNITURE_OFFICE
+  COMPUTERS_IT
+  VEHICLES
+  OTHER
+}
+
+enum DepreciationMethod {
+  STRAIGHT_LINE
+  DECLINING_BALANCE
+  NONE
+}
+
+enum AssetStatus {
+  ACTIVE
+  DISPOSED
+}
+
+model FixedAsset {
+  id                 String             @id @default(cuid())
+  name               String
+  category           AssetCategory
+  purchaseValue      Decimal            @db.Decimal(14, 2)
+  purchaseDate       DateTime
+  usefulLifeMonths   Int
+  depreciationMethod DepreciationMethod @default(STRAIGHT_LINE)
+  salvageValue       Decimal            @default(0) @db.Decimal(14, 2)
+  description        String?
+  /// Set when the asset was bought through an expense (the expense posts
+  /// the purchase). Null = registered directly.
+  expenseId          String?            @unique
+  /// For directly-registered assets: company account that paid. Null =
+  /// asset already owned before the system (Opening Balance Equity).
+  fundingAccountId   String?
+  status             AssetStatus        @default(ACTIVE)
+  disposedAt         DateTime?
+  disposalValue      Decimal?           @db.Decimal(14, 2)
+  disposalAccountId  String?
+  createdBy          String
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  deletedAt          DateTime?
+
+  expense Expense? @relation(fields: [expenseId], references: [id])
+
+  @@index([category])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+// ─── Payroll: staff salary advances ────────────────────────────
+
+enum SalaryAdvanceStatus {
+  PENDING
+  APPROVED
+  PAID
+  PARTIALLY_RECOVERED
+  RECOVERED
+  REJECTED
+  CANCELLED
+}
+
+enum AdvanceRecoveryMethod {
+  SINGLE_DEDUCTION
+  INSTALMENTS
+  MANUAL
+}
+
+model SalaryAdvance {
+  id                   String                @id @default(cuid())
+  employeeId           String
+  employeeName         String
+  amount               Decimal               @db.Decimal(12, 2)
+  currency             String                @default("RWF")
+  requestDate          DateTime
+  paymentDate          DateTime?
+  reason               String
+  approvedBy           String?
+  approvedAt           DateTime?
+  recoveryMethod       AdvanceRecoveryMethod @default(SINGLE_DEDUCTION)
+  /// Per-payroll deduction when recoveryMethod = INSTALMENTS.
+  instalmentAmount     Decimal?              @db.Decimal(12, 2)
+  expectedRecoveryDate DateTime?
+  status               SalaryAdvanceStatus   @default(PENDING)
+  recoveredAmount      Decimal               @default(0) @db.Decimal(12, 2)
+  paidFromAccountId    String?
+  rejectionReason      String?
+  notes                String?
+  createdBy            String
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  deletedAt            DateTime?
+
+  employee   User                    @relation("EmployeeSalaryAdvances", fields: [employeeId], references: [id])
+  recoveries SalaryAdvanceRecovery[]
+
+  @@index([employeeId])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+model SalaryAdvanceRecovery {
+  id                String    @id @default(cuid())
+  advanceId         String
+  amount            Decimal   @db.Decimal(12, 2)
+  recoveredAt       DateTime
+  /// PAYROLL (deducted from a payslip) or CASH (repaid directly)
+  method            String
+  payrollRunId      String?
+  payrollLineItemId String?
+  accountId         String?
+  notes             String?
+  createdBy         String
+  createdAt         DateTime  @default(now())
+  deletedAt         DateTime?
+
+  advance SalaryAdvance @relation(fields: [advanceId], references: [id])
+
+  @@index([advanceId])
+  @@index([payrollRunId])
+  @@index([deletedAt])
 }

@@ -7,7 +7,7 @@ import {
   IsOptional,
   IsEnum,
 } from 'class-validator';
-import { PaymentMethod } from '@prisma/client';
+import { IncomeCategory, PaymentMethod } from '@prisma/client';
 
 export class CreateDirectIncomeDto {
   @IsString()
@@ -48,4 +48,24 @@ export class CreateDirectIncomeDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  /** Income classification. LOAN → liability, CAPITAL → equity; neither is revenue. */
+  @IsEnum(IncomeCategory)
+  @IsOptional()
+  incomeCategory?: IncomeCategory;
+
+  /** Company bank / momo / cash account the money landed in. */
+  @IsString()
+  @IsOptional()
+  accountId?: string;
+
+  @IsString()
+  @IsOptional()
+  projectId?: string;
+
+  /** Output VAT contained in `amount` (amount is gross). */
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  vatAmount?: number;
 }

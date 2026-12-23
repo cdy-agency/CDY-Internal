@@ -230,6 +230,9 @@ export class CashFlowService {
         amount: dto.amount,
         direction: dto.direction,
         date: new Date(dto.date),
+        category: dto.category ?? 'OTHER',
+        recurrence: dto.recurrence ?? 'NONE',
+        endDate: dto.endDate ? new Date(dto.endDate) : null,
         createdBy: userId,
       },
     });

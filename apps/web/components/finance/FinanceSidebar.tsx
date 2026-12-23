@@ -24,6 +24,10 @@ import {
   Store,
   Landmark,
   Banknote,
+  Package,
+  ReceiptText,
+  BookOpenText,
+  HandCoins,
 } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
@@ -55,7 +59,15 @@ const navItems: NavItem[] = [
   { label: 'Retainers', href: '/finance/retainers', icon: RefreshCw, feature: 'finance.retainers' },
   { label: 'Project Budget', href: '/finance/budget', icon: PiggyBank, feature: 'finance.budget' },
   { label: 'Reserve Fund', href: '/finance/reserve', icon: Landmark, feature: 'finance.reserve' },
+  { label: 'Assets', href: '/finance/assets', icon: Package, feature: 'finance.expenses' },
   { label: 'Reports', href: '/finance/reports', icon: BarChart3, feature: 'finance.reports' },
+  {
+    label: 'General Ledger',
+    href: '/finance/reports/journal',
+    icon: BookOpenText,
+    feature: 'finance.reports',
+  },
+  { label: 'VAT Portal', href: '/finance/vat', icon: ReceiptText, feature: 'finance.tax' },
   {
     label: 'Commissions',
     href: '/finance/commissions',
@@ -69,6 +81,12 @@ const navItems: NavItem[] = [
     feature: 'finance.commissions.own',
   },
   { label: 'Payroll', href: '/finance/payroll', icon: Wallet, feature: 'finance.payroll' },
+  {
+    label: 'Salary Advances',
+    href: '/finance/payroll/advances',
+    icon: HandCoins,
+    feature: 'finance.payroll',
+  },
   { label: 'Audit Log', href: '/finance/audit', icon: ShieldCheck, feature: 'finance.audit' },
   { label: 'Settings', href: '/finance/settings', icon: Settings2, feature: 'finance.settings' },
   {
@@ -95,13 +113,22 @@ export function FinanceSidebar({ user, onLogout }: FinanceSidebarProps): JSX.Ele
   const [mobileOpen, setMobileOpen] = useState(false);
   const { canRead } = usePermissions();
 
-  function isActive(href: string): boolean {
-    return href === '/finance'
-      ? pathname === '/finance'
-      : pathname.startsWith(href);
-  }
-
   const visibleItems = navItems.filter((item) => canRead(item.feature));
+
+  // Highlight only the most specific matching item, so e.g. /finance/reports/journal
+  // activates "General Ledger" rather than also "Reports".
+  const activeHref = visibleItems
+    .map((item) => item.href)
+    .filter((href) =>
+      href === '/finance'
+        ? pathname === '/finance'
+        : pathname === href || pathname.startsWith(`${href}/`),
+    )
+    .sort((a, b) => b.length - a.length)[0];
+
+  function isActive(href: string): boolean {
+    return href === activeHref;
+  }
 
   const navLinks = (
     <nav className="flex-1 space-y-1 overflow-y-auto p-3">

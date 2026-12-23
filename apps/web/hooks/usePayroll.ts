@@ -9,6 +9,10 @@ import type {
   EmployeeSalary,
 } from '@cdy/shared';
 
+/** Line item as returned by the API — includes the salary advance recovery
+ * (not yet on the shared PayrollLineItem type). */
+export type PayrollLineItemWithAdvance = PayrollLineItem & { advanceRecovery?: number };
+
 export function usePayrollRuns(month?: string) {
   return useQuery({
     queryKey: ['payroll', 'runs', month],
@@ -40,6 +44,10 @@ export interface PayrollPreviewEmployee {
   baseSalary: number;
   commission: number;
   grossPay: number;
+  /** Planned salary advance recovery for this month (deducted from net). */
+  advanceRecovery: number;
+  /** Total outstanding (paid, not yet recovered) advances of the employee. */
+  outstandingAdvances: number;
   netPay: number;
   alreadyInRun: boolean;
 }
@@ -77,6 +85,7 @@ export function useMarkPayrollItemPaid(runId: string) {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['payroll', 'run', runId] });
+      void queryClient.invalidateQueries({ queryKey: ['payroll', 'dashboard'] });
     },
   });
 }
