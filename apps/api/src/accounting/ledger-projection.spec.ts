@@ -108,6 +108,39 @@ describe('projectLedger', () => {
     expect(bal('BANK:bank1')).toBe(590000);
   });
 
+  it('settles a PAID invoice that has no payment record on its paid date', () => {
+    const input = emptyInput();
+    const base = {
+      clientId: 'c1',
+      serviceType: 'historical_import',
+      incomeCategory: null,
+      subtotal: 300000,
+      taxAmount: 0,
+      total: 300000,
+      sentAt: d('2025-06-01'),
+      createdAt: d('2025-06-01'),
+      writtenOffAt: null,
+      updatedAt: d('2025-06-10'),
+    };
+    // Fully unpaid in the payments table, marked PAID.
+    input.invoices.push({ ...base, id: 'h1', invoiceNumber: 'H-1', status: 'PAID', paidAt: d('2025-06-10') });
+    // Partly recorded: only the uncovered 100k is settled.
+    input.invoices.push({ ...base, id: 'h2', invoiceNumber: 'H-2', status: 'PAID', paidAt: d('2025-06-12') });
+    input.payments.push({ id: 'p2', invoiceId: 'h2', amount: 200000, method: 'BANK_TRANSFER' as never, accountId: 'bank1', paidAt: d('2025-06-12') });
+    // Genuinely open invoice stays in receivables.
+    input.invoices.push({ ...base, id: 'h3', invoiceNumber: 'H-3', status: 'OVERDUE', paidAt: null });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    const settlements = entries.filter((e) => e.sourceType === 'INVOICE_SETTLEMENT');
+    expect(settlements.map((e) => e.sourceId).sort()).toEqual(['h1', 'h2']);
+    expect(settlements.find((e) => e.sourceId === 'h1')!.date).toEqual(d('2025-06-10'));
+    expect(bal(ACC.AR)).toBe(300000); // only h3
+    expect(bal(ACC.BANK_UNASSIGNED)).toBe(400000); // 300k + 100k
+    expect(bal('BANK:bank1')).toBe(200000);
+    expect(revenue(entries)).toBe(900000);
+  });
+
   it('treats loans as liabilities and capital as equity, never revenue', () => {
     const input = emptyInput();
     const di = {

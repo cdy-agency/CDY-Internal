@@ -61,6 +61,7 @@ export interface DesiredEntry {
 /** Source types whose cash effect counts as money received ("Income"). */
 export const INFLOW_SOURCE_TYPES = [
   'PAYMENT',
+  'INVOICE_SETTLEMENT',
   'DIRECT_INCOME',
   'ADVANCE_REPAYMENT',
   'ASSET_DISPOSAL',
@@ -87,6 +88,8 @@ export interface ProjectionInput {
     createdAt: Date;
     writtenOffAt: Date | null;
     updatedAt: Date;
+    /** Set when the invoice was marked PAID. */
+    paidAt?: Date | null;
     clientName?: string | null;
   }>;
   payments: Array<{
@@ -443,6 +446,33 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
           clientId: inv.clientId,
         }),
         cr(ACC.AR, amount, { clientId: inv.clientId }),
+      ],
+    });
+  }
+
+  // 3b. Invoices marked PAID without (enough) payment records — e.g. imported
+  // history, or invoices settled before payments were recorded in the system.
+  // The invoice's own status is the evidence the money was received, so the
+  // uncovered balance is settled on its paid date. Without this the amount
+  // would stay in receivables forever and never reach cash.
+  for (const inv of input.invoices) {
+    if (inv.status !== 'PAID' || !inv.paidAt) continue;
+    const remaining = r2(
+      num(inv.total) - (paidByInvoice.get(inv.id) ?? 0) - (creditedByInvoice.get(inv.id) ?? 0),
+    );
+    if (remaining <= 0.005) continue;
+    const cat = invoiceIncomeCategory(inv);
+    push({
+      sourceType: 'INVOICE_SETTLEMENT',
+      sourceId: inv.id,
+      sourceKey: `INVOICE_SETTLEMENT:${inv.id}`,
+      date: inv.paidAt,
+      description: `Settlement recorded on invoice ${inv.invoiceNumber} (no payment record)${inv.clientName ? ` — ${inv.clientName}` : ''}`,
+      cashFlowClass: inflowClass(cat),
+      cashFlowLabel: inflowLabel(cat, true),
+      lines: [
+        dr(ACC.BANK_UNASSIGNED, remaining, { incomeCategory: cat, clientId: inv.clientId }),
+        cr(ACC.AR, remaining, { clientId: inv.clientId }),
       ],
     });
   }

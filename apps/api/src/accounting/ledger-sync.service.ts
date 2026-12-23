@@ -241,6 +241,7 @@ export class LedgerSyncService implements OnApplicationBootstrap {
           createdAt: true,
           writtenOffAt: true,
           updatedAt: true,
+          paidAt: true,
           client: { select: { companyName: true, contactName: true } },
         },
       }),
