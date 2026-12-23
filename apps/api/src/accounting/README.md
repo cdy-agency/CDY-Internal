@@ -73,6 +73,7 @@ in receivables.
 | Loans / capital received | Direct income with category LOAN → Loans (liability); CAPITAL → Owner's capital (equity) |
 | Reserve transfers | Dr reserve / Cr operating cash (and back). Internal: no income, no expense |
 | Bills with category LOAN | Loan repayment: reduces Loans (2200), financing cash flow. If the vendor or notes mention interest, fees, charges or notary, it is a finance cost (5340). |
+| Paid bill whose payment expense lost its link | An expense with notes "Bill payment: …", the same amount, and a date within 7 days of the bill being paid is treated as that bill's payment (Dr AP / Cr cash), so the cash is not counted twice. Closest vendor name wins; each expense pays one bill. A paid bill with no such expense is settled from the bill itself. |
 | Bills with category REFUND | Client refund: settles the client balance left by a refund-pending credit note (Dr 1200). Not a cost. |
 | Expenses with category LOAN | Loan repayment (Dr 2200), or finance cost (5340) when the text mentions interest or fees |
 | Asset purchases | Capitalised to a fixed-asset account, then depreciated monthly (straight line / declining balance) |

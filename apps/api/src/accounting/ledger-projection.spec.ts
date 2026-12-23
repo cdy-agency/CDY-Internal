@@ -326,6 +326,38 @@ describe('projectLedger', () => {
     expect(entries.find((e) => e.sourceKey === 'EXPENSE:e1')?.cashFlowClass).toBe('INVESTING');
   });
 
+  it('treats an unlinked "Bill payment:" expense as the payment of its bill (no double count)', () => {
+    const input = emptyInput();
+    const bill = (id: string, vendorName: string, category: string, amount: number, paidAt: string) => ({
+      id, vendorName, category, amount, vatAmount: 0, vatEligible: false, status: 'PAID', paidAt: d(paidAt), createdAt: d(paidAt),
+    });
+    input.bills.push(
+      bill('b1', 'UUKAMEZI', 'SUPPLIER', 1020000, '2026-11-05'), // vendor typo on the bill
+      bill('b2', 'office utensils', 'Utilities', 10000, '2026-07-01'), // two 10k bills the same day,
+      bill('b3', 'Electricity', 'OFFICE', 10000, '2026-07-01'), //       only one 10k payment
+      bill('b4', 'MTN loan', 'LOAN', 20000, '2026-08-25'), // paid, but no expense of that amount
+    );
+    input.expenses.push(
+      { ...baseExpense, id: 'e1', vendorName: 'UMUKAMEZI', category: 'SUPPLIER' as never, amount: 1020000, notes: 'Bill payment: SUPPLIER', accountId: 'bank1', date: d('2026-11-05') },
+      { ...baseExpense, id: 'e2', vendorName: 'Electricity', category: 'UTILITIES' as never, amount: 10000, notes: 'Bill payment: Utilities', accountId: 'bank1', date: d('2026-07-01') },
+      { ...baseExpense, id: 'e3', vendorName: 'MTN loan', category: 'LOAN' as never, amount: 200000, notes: 'Bill payment: LOAN', accountId: 'bank1', date: d('2026-08-25') },
+      // A real cost whose note merely mentions a bill, far from any bill date: stays a cost.
+      { ...baseExpense, id: 'e4', vendorName: 'UMUKAMEZI', category: 'SUPPLIER' as never, amount: 1020000, notes: 'Bill payment: SUPPLIER', accountId: 'bank1', date: d('2026-12-20') },
+    );
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const keys = new Set(entries.map((e) => e.sourceKey));
+    expect(keys.has('BILL_PAYMENT:b1')).toBe(false); // paid by e1
+    expect(keys.has('BILL_PAYMENT:b3')).toBe(false); // e2 goes to the same-vendor bill
+    expect(keys.has('BILL_PAYMENT:b2')).toBe(true); // the other 10k bill still settles itself
+    expect(keys.has('BILL_PAYMENT:b4')).toBe(true); // 200k expense does not match a 20k bill
+    expect(entries.find((e) => e.sourceKey === 'EXPENSE:e1')?.description).toBe('Bill payment — UMUKAMEZI');
+    const bal = balances(entries);
+    expect(bal(ACC.AP)).toBe(0);
+    // Cash out: e1 1,020,000 + e2 10,000 + e3 200,000 + e4 1,020,000 + b2 10,000 + b4 20,000
+    expect(bal('BANK:bank1') + bal(ACC.BANK_UNASSIGNED)).toBe(-2280000);
+  });
+
   it('keeps the books balanced (Assets = Liabilities + Equity) and is deterministic', () => {
     const input = emptyInput();
     input.companyAccounts.push({ id: 'bank1', name: 'BK', openingBalance: 1000000, openingBalanceDate: d('2026-01-01'), createdAt: d('2026-01-01') });

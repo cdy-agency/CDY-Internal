@@ -338,6 +338,71 @@ function billPaymentClass(kind: BillKind): { cashFlowClass: CashFlowClass; cashF
   return { cashFlowClass: 'OPERATING', cashFlowLabel: 'Payments to suppliers' };
 }
 
+const BILL_PAYMENT_NOTE = /^\s*bill payment\s*:\s*(.*)$/i;
+const BILL_MATCH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const normName = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Edit distance, capped: enough to tell a typo ("UUKAMEZI" / "UMUKAMEZI") from a different vendor. */
+function nameDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * Paying a bill creates an expense linked to it ("Bill payment: <category>").
+ * When that link is lost (the bill was re-created, or the link cleared), the
+ * expense still pays the bill: without this match the bill would be settled
+ * from itself AND the expense booked as a cost, counting the cash twice.
+ *
+ * A match needs: an unlinked expense whose notes start "Bill payment:", the
+ * same amount as a PAID bill with no linked expense, and a date within 7 days
+ * of the bill's payment date. Among several candidates the closest vendor
+ * name, then the category named in the note, then the nearest date wins; each
+ * expense pays at most one bill and each bill takes at most one expense.
+ */
+export function inferBillPayments(
+  expenses: ProjectionInput['expenses'],
+  bills: ProjectionInput['bills'],
+  billIds: Set<string>,
+): Map<string, string> {
+  const linked = new Set(expenses.filter((e) => e.billId && billIds.has(e.billId)).map((e) => e.billId as string));
+  const openBills = bills.filter(
+    (b) => b.status === 'PAID' && b.paidAt && b.category !== 'TAX_REMITTANCE' && !linked.has(b.id),
+  );
+  const pairs: Array<{ e: string; b: string; score: number }> = [];
+  for (const e of expenses) {
+    if ((e.billId && billIds.has(e.billId)) || e.isPayrollExpense || e.isInternalTransfer) continue;
+    const note = BILL_PAYMENT_NOTE.exec(e.notes ?? '');
+    if (!note) continue;
+    for (const b of openBills) {
+      if (Math.round(num(b.amount)) !== Math.round(num(e.amount))) continue;
+      const gap = Math.abs(e.date.getTime() - (b.paidAt as Date).getTime());
+      if (gap > BILL_MATCH_WINDOW_MS) continue;
+      const dist = nameDistance(normName(e.vendorName), normName(b.vendorName));
+      const vendorScore = dist === 0 ? 3 : dist <= 2 ? 2 : 0;
+      const categoryScore = normName(note[1]) === normName(b.category) ? 1 : 0;
+      pairs.push({ e: e.id, b: b.id, score: vendorScore * 10 + categoryScore * 5 - gap / BILL_MATCH_WINDOW_MS });
+    }
+  }
+  pairs.sort((x, y) => y.score - x.score || x.e.localeCompare(y.e) || x.b.localeCompare(y.b));
+  const result = new Map<string, string>();
+  const usedBills = new Set<string>();
+  for (const p of pairs) {
+    if (result.has(p.e) || usedBills.has(p.b)) continue;
+    result.set(p.e, p.b);
+    usedBills.add(p.b);
+  }
+  return result;
+}
+
 function billExpenseAccount(category: string): string {
   const key = (category ?? '').toUpperCase().replace(/[\s&-]+/g, '_');
   if (key in EXPENSE_ACCOUNT && key !== 'LOAN') return EXPENSE_ACCOUNT[key as ExpenseCategory];
@@ -561,14 +626,18 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
   );
   // A bill paid for equipment: when its payment expense is marked "asset
   // purchase", the bill is capitalised instead of expensed.
+  const inferredBill = inferBillPayments(input.expenses, input.bills, billIds);
+  const linkedBillId = (e: (typeof input.expenses)[number]): string | undefined =>
+    e.billId && billIds.has(e.billId) ? e.billId : inferredBill.get(e.id);
   const billAssetAccount = new Map<string, string>();
   for (const e of input.expenses) {
-    if (e.billId && e.classification === ExpenseClassification.ASSET_PURCHASE) {
-      billAssetAccount.set(e.billId, FIXED_ASSET_ACCOUNT[e.assetCategory ?? AssetCategory.OTHER]);
+    const bid = linkedBillId(e);
+    if (bid && e.classification === ExpenseClassification.ASSET_PURCHASE) {
+      billAssetAccount.set(bid, FIXED_ASSET_ACCOUNT[e.assetCategory ?? AssetCategory.OTHER]);
     }
   }
   const billsSettledByExpense = new Set(
-    input.expenses.filter((e) => e.billId && billIds.has(e.billId)).map((e) => e.billId as string),
+    input.expenses.map(linkedBillId).filter((id): id is string => !!id),
   );
   for (const b of input.bills) {
     // Tax remittances also create a PAID bill for the bills list; the ledger
@@ -632,11 +701,12 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     const cash = cashAccountFor(ca, e.accountId, e.paymentMethod);
     const vat = e.inputVatEligible ? Math.min(num(e.inputVatAmount), amount) : 0;
 
-    if (e.billId && billIds.has(e.billId)) {
+    const billId = linkedBillId(e);
+    if (billId) {
       const payClass =
-        billAssetAccount.has(e.billId) && billKindById.get(e.billId) === 'COST'
+        billAssetAccount.has(billId) && billKindById.get(billId) === 'COST'
           ? ASSET_PAYMENT_CLASS
-          : billPaymentClass(billKindById.get(e.billId) ?? 'COST');
+          : billPaymentClass(billKindById.get(billId) ?? 'COST');
       push({
         sourceType: 'EXPENSE',
         sourceId: e.id,
