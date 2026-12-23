@@ -312,6 +312,20 @@ describe('projectLedger', () => {
     expect(loanPay?.cashFlowClass).toBe('FINANCING');
   });
 
+  it('capitalises equipment paid through a bill when the payment is marked as an asset purchase', () => {
+    const input = emptyInput();
+    input.bills.push({ id: 'b1', vendorName: 'Camera shop', category: 'SUPPLIER', amount: 1600000, vatAmount: 0, vatEligible: false, status: 'PAID', paidAt: d('2026-05-10'), createdAt: d('2026-05-01') });
+    input.expenses.push({ ...baseExpense, id: 'e1', vendorName: 'Camera shop', category: 'SUPPLIER' as never, classification: 'ASSET_PURCHASE' as never, assetCategory: 'EQUIPMENT_MACHINERY' as never, amount: 1600000, billId: 'b1', accountId: 'bank1', date: d('2026-05-10') });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(bal('1500')).toBe(1600000);
+    expect(bal('5140')).toBe(0);
+    expect(bal(ACC.AP)).toBe(0);
+    expect(bal('BANK:bank1')).toBe(-1600000);
+    expect(entries.find((e) => e.sourceKey === 'EXPENSE:e1')?.cashFlowClass).toBe('INVESTING');
+  });
+
   it('keeps the books balanced (Assets = Liabilities + Equity) and is deterministic', () => {
     const input = emptyInput();
     input.companyAccounts.push({ id: 'bank1', name: 'BK', openingBalance: 1000000, openingBalanceDate: d('2026-01-01'), createdAt: d('2026-01-01') });

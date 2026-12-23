@@ -329,6 +329,8 @@ export function billKind(category: string | null | undefined, text?: string | nu
   return 'COST';
 }
 
+const ASSET_PAYMENT_CLASS = { cashFlowClass: 'INVESTING' as CashFlowClass, cashFlowLabel: 'Purchase of assets' };
+
 function billPaymentClass(kind: BillKind): { cashFlowClass: CashFlowClass; cashFlowLabel: string } {
   if (kind === 'LOAN_REPAYMENT') return { cashFlowClass: 'FINANCING', cashFlowLabel: 'Loan repayments' };
   if (kind === 'CLIENT_REFUND') return { cashFlowClass: 'OPERATING', cashFlowLabel: 'Refunds to clients' };
@@ -557,6 +559,14 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
   const billKindById = new Map(
     input.bills.map((b) => [b.id, billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`)] as const),
   );
+  // A bill paid for equipment: when its payment expense is marked "asset
+  // purchase", the bill is capitalised instead of expensed.
+  const billAssetAccount = new Map<string, string>();
+  for (const e of input.expenses) {
+    if (e.billId && e.classification === ExpenseClassification.ASSET_PURCHASE) {
+      billAssetAccount.set(e.billId, FIXED_ASSET_ACCOUNT[e.assetCategory ?? AssetCategory.OTHER]);
+    }
+  }
   const billsSettledByExpense = new Set(
     input.expenses.filter((e) => e.billId && billIds.has(e.billId)).map((e) => e.billId as string),
   );
@@ -567,22 +577,26 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     const amount = num(b.amount);
     const kind = billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`);
     const vat = kind === 'COST' && b.vatEligible ? Math.min(num(b.vatAmount), amount) : 0;
-    const debitAccount =
-      kind === 'LOAN_REPAYMENT'
+    const assetAccount = kind === 'COST' ? billAssetAccount.get(b.id) : undefined;
+    const debitAccount = assetAccount
+      ? assetAccount
+      : kind === 'LOAN_REPAYMENT'
         ? ACC.LOANS
         : kind === 'CLIENT_REFUND'
           ? ACC.AR
           : kind === 'FINANCE_COST'
             ? ACC.FINANCE_COSTS
             : billExpenseAccount(b.category);
-    const payClass = billPaymentClass(kind);
+    const payClass = assetAccount ? ASSET_PAYMENT_CLASS : billPaymentClass(kind);
     push({
       sourceType: 'BILL',
       sourceId: b.id,
       sourceKey: `BILL:${b.id}`,
       date: b.createdAt,
       description:
-        kind === 'LOAN_REPAYMENT'
+        assetAccount
+          ? `Asset purchase (bill) — ${b.vendorName}`
+          : kind === 'LOAN_REPAYMENT'
           ? `Loan repayment due — ${b.vendorName}`
           : kind === 'CLIENT_REFUND'
             ? `Client refund due — ${b.vendorName}`
@@ -619,7 +633,10 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     const vat = e.inputVatEligible ? Math.min(num(e.inputVatAmount), amount) : 0;
 
     if (e.billId && billIds.has(e.billId)) {
-      const payClass = billPaymentClass(billKindById.get(e.billId) ?? 'COST');
+      const payClass =
+        billAssetAccount.has(e.billId) && billKindById.get(e.billId) === 'COST'
+          ? ASSET_PAYMENT_CLASS
+          : billPaymentClass(billKindById.get(e.billId) ?? 'COST');
       push({
         sourceType: 'EXPENSE',
         sourceId: e.id,

@@ -249,6 +249,30 @@ export class ExpensesService {
 
     const before = this.serialize(existing);
 
+    // Reclassifying: an expense logged as a running cost can be turned into an
+    // asset purchase (it then joins the asset register and leaves the P&L), and
+    // back. Needed to correct equipment that was booked as a cost.
+    const newClassification =
+      dto.classification !== undefined && dto.classification !== existing.classification
+        ? dto.classification
+        : undefined;
+    if (newClassification === ExpenseClassification.ASSET_PURCHASE) {
+      if (!dto.assetName || !dto.assetCategory || !dto.usefulLifeMonths) {
+        throw new BadRequestException('Asset purchases need an asset name, category and useful life');
+      }
+      if ((dto.category ?? existing.category) === ExpenseCategory.LOAN) {
+        throw new BadRequestException('A loan repayment cannot be classified as an asset purchase');
+      }
+    }
+    if (newClassification === ExpenseClassification.OPERATING_EXPENSE) {
+      const disposed = await this.prisma.fixedAsset.count({
+        where: { expenseId: id, deletedAt: null, status: { not: 'ACTIVE' } },
+      });
+      if (disposed > 0) {
+        throw new BadRequestException('This asset has been disposed of; it cannot be turned back into a cost');
+      }
+    }
+
     const expense = await this.prisma.expense.update({
       where: { id },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -267,11 +291,34 @@ export class ExpensesService {
         ...(dto.inputVatEligible !== undefined && { inputVatEligible: dto.inputVatEligible }),
         ...(dto.supplierInvoiceNumber !== undefined && { supplierInvoiceNumber: dto.supplierInvoiceNumber }),
         ...(dto.supplierTin !== undefined && { supplierTin: dto.supplierTin }),
+        ...(newClassification !== undefined && { classification: newClassification }),
       } as any,
     });
 
-    // Keep the linked asset's capitalised value in step with the expense.
-    if (existing.classification === ExpenseClassification.ASSET_PURCHASE) {
+    if (newClassification === ExpenseClassification.ASSET_PURCHASE) {
+      const vat = expense.inputVatEligible ? Number(expense.inputVatAmount) : 0;
+      await this.prisma.fixedAsset.create({
+        data: {
+          name: dto.assetName as string,
+          category: dto.assetCategory!,
+          purchaseValue: Number((Number(expense.amount) - vat).toFixed(2)),
+          purchaseDate: expense.date,
+          usefulLifeMonths: dto.usefulLifeMonths as number,
+          depreciationMethod: dto.depreciationMethod ?? DepreciationMethod.STRAIGHT_LINE,
+          salvageValue: dto.salvageValue ?? 0,
+          description: dto.assetDescription ?? expense.notes ?? null,
+          expenseId: id,
+          createdBy: auditCtx.userId,
+        },
+      });
+    } else if (newClassification === ExpenseClassification.OPERATING_EXPENSE) {
+      // Unlink as well as remove, so the expense can become an asset again later.
+      await this.prisma.fixedAsset.updateMany({
+        where: { expenseId: id },
+        data: { deletedAt: new Date(), expenseId: null },
+      });
+    } else if (existing.classification === ExpenseClassification.ASSET_PURCHASE) {
+      // Keep the linked asset's capitalised value in step with the expense.
       const vat = expense.inputVatEligible ? Number(expense.inputVatAmount) : 0;
       await this.prisma.fixedAsset.updateMany({
         where: { expenseId: id, deletedAt: null },

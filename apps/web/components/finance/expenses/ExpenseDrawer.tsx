@@ -100,6 +100,11 @@ export function ExpenseDrawer({
   const [assetDescription, setAssetDescription] = useState('');
 
   const isAsset = classification === 'ASSET_PURCHASE';
+  // Editing a running cost into an asset purchase: the asset details are new, so all are required.
+  const savedClassification =
+    (expense as (ExpenseRecord & ExpenseAccountingFields) | null | undefined)?.classification ?? 'OPERATING_EXPENSE';
+  const changingToAsset = isEdit && isAsset && savedClassification !== 'ASSET_PURCHASE';
+  const classificationChanged = isEdit && savedClassification !== classification;
 
   useEffect(() => {
     if (open && expense) {
@@ -198,7 +203,7 @@ export function ExpenseDrawer({
       toast.error('Input VAT must be between 0 and the expense amount');
       return;
     }
-    if (isAsset && !isEdit) {
+    if (isAsset && (!isEdit || changingToAsset)) {
       if (!assetName.trim()) {
         toast.error('Asset name is required for an asset purchase');
         return;
@@ -265,6 +270,7 @@ export function ExpenseDrawer({
             inputVatEligible: vatNum > 0 && inputVatEligible,
             supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
             supplierTin: supplierTin.trim() || undefined,
+            ...(classificationChanged ? { classification } : {}),
             // Asset details: only the ones filled in (the API keeps the rest).
             ...(isAsset && assetName.trim() ? { assetName: assetName.trim(), assetCategory } : {}),
             ...(isAsset && usefulLifeMonths
@@ -350,7 +356,7 @@ export function ExpenseDrawer({
                     <button
                       key={c}
                       type="button"
-                      disabled={isReadOnly || isEdit}
+                      disabled={isReadOnly}
                       onClick={() => setClassification(c)}
                       className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed ${
                         classification === c
@@ -367,7 +373,10 @@ export function ExpenseDrawer({
                 {isAsset
                   ? 'Asset purchases are capitalised to the fixed-asset register and depreciated over their useful life — they do not hit the P&L in full.'
                   : 'Day-to-day running costs, recorded straight to the P&L.'}
-                {isEdit && ' The expense type cannot be changed after logging.'}
+                {classificationChanged &&
+                  (isAsset
+                    ? ' Saving moves this expense into the asset register.'
+                    : ' Saving removes this expense from the asset register and books it as a cost.')}
               </p>
             </div>
 
@@ -448,7 +457,7 @@ export function ExpenseDrawer({
             {isAsset && (
               <div className="space-y-4 rounded-lg border border-indigo-500/30 bg-indigo-500/5 p-4">
                 <p className="text-sm font-medium text-cdy-white">Asset details</p>
-                {isEdit && (
+                {isEdit && !changingToAsset && (
                   <p className="text-xs text-cdy-muted">
                     Leave a field blank to keep the asset&apos;s current value; fill it in to change it.
                   </p>
@@ -461,7 +470,7 @@ export function ExpenseDrawer({
                     onChange={(e) => setAssetName(e.target.value)}
                     disabled={isReadOnly}
                     placeholder="e.g. Sony FX3 camera"
-                    required={!isEdit}
+                    required={!isEdit || changingToAsset}
                   />
                 </div>
                 <div className="space-y-2">
@@ -496,7 +505,7 @@ export function ExpenseDrawer({
                       value={usefulLifeMonths}
                       onChange={(e) => setUsefulLifeMonths(e.target.value)}
                       disabled={isReadOnly}
-                      required={!isEdit}
+                      required={!isEdit || changingToAsset}
                     />
                   </div>
                   <div className="space-y-2">
@@ -508,7 +517,7 @@ export function ExpenseDrawer({
                       disabled={isReadOnly}
                       className={SELECT_CLASS}
                     >
-                      {isEdit && <option value="">Keep current</option>}
+                      {isEdit && !changingToAsset && <option value="">Keep current</option>}
                       {DEPRECIATION_METHODS.map((m) => (
                         <option key={m.value} value={m.value}>
                           {m.label}
