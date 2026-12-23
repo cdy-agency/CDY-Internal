@@ -281,6 +281,37 @@ describe('projectLedger', () => {
     expect(expenseTotal(entries)).toBe(0);
   });
 
+  it('books LOAN bills as loan repayments, interest as a finance cost, and REFUND bills as client refunds', () => {
+    const input = emptyInput();
+    const bill = (id: string, vendorName: string, category: string, amount: number) => ({
+      id, vendorName, category, amount, vatAmount: 0, vatEligible: false, status: 'PAID', paidAt: d('2026-05-10'), createdAt: d('2026-05-01'),
+    });
+    input.bills.push(
+      bill('b1', 'MTN loan', 'LOAN', 280000),
+      bill('b2', 'MTN loan interest', 'LOAN', 30000),
+      bill('b3', 'Refund — client', 'REFUND', 50000),
+      bill('b4', 'Printer paper', 'OFFICE', 10000),
+    );
+    // b1 and b3 paid through the auto-created expense; b2 and b4 settled from the bill itself.
+    input.expenses.push(
+      { ...baseExpense, id: 'e1', vendorName: 'MTN loan', category: 'SUPPLIER' as never, amount: 280000, billId: 'b1', notes: 'Bill payment: LOAN', accountId: 'bank1', date: d('2026-05-10') },
+      { ...baseExpense, id: 'e3', vendorName: 'Refund — client', category: 'SUPPLIER' as never, amount: 50000, billId: 'b3', notes: 'Bill payment: REFUND', accountId: 'bank1', date: d('2026-05-10') },
+      { ...baseExpense, id: 'e5', vendorName: 'Copedu', category: 'LOAN' as never, amount: 15000, notes: 'Loan interest for 2 weeks', accountId: 'bank1', date: d('2026-05-12') },
+    );
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(bal(ACC.LOANS)).toBe(280000); // loan owed goes down
+    expect(bal(ACC.FINANCE_COSTS)).toBe(45000); // 30k interest bill + 15k interest expense
+    expect(bal(ACC.AR)).toBe(50000); // refund settles the client's credit balance
+    expect(bal('5120')).toBe(10000); // an ordinary bill is still a cost
+    expect(bal('5190')).toBe(0);
+    expect(expenseTotal(entries)).toBe(55000); // only interest + the real office cost
+    expect(bal(ACC.AP)).toBe(0);
+    const loanPay = entries.find((e) => e.sourceKey === 'EXPENSE:e1');
+    expect(loanPay?.cashFlowClass).toBe('FINANCING');
+  });
+
   it('keeps the books balanced (Assets = Liabilities + Equity) and is deterministic', () => {
     const input = emptyInput();
     input.companyAccounts.push({ id: 'bank1', name: 'BK', openingBalance: 1000000, openingBalanceDate: d('2026-01-01'), createdAt: d('2026-01-01') });

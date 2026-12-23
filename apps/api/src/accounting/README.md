@@ -72,6 +72,9 @@ in receivables.
 | VAT | Output VAT → VAT payable (2100); recoverable input VAT → 1220. Never revenue or expense. |
 | Loans / capital received | Direct income with category LOAN → Loans (liability); CAPITAL → Owner's capital (equity) |
 | Reserve transfers | Dr reserve / Cr operating cash (and back). Internal: no income, no expense |
+| Bills with category LOAN | Loan repayment: reduces Loans (2200), financing cash flow. If the vendor or notes mention interest, fees, charges or notary, it is a finance cost (5340). |
+| Bills with category REFUND | Client refund: settles the client balance left by a refund-pending credit note (Dr 1200). Not a cost. |
+| Expenses with category LOAN | Loan repayment (Dr 2200), or finance cost (5340) when the text mentions interest or fees |
 | Asset purchases | Capitalised to a fixed-asset account, then depreciated monthly (straight line / declining balance) |
 | Salary advance | Paid: Dr Staff advances / Cr cash. Payroll recovery credits the receivable inside the payroll posting. Gross salary is expensed once. |
 | Payroll | Dr salaries + commissions (gross) / Cr PAYE, advances, salaries payable (net); payment clears salaries payable |

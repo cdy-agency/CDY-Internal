@@ -139,6 +139,7 @@ export interface ProjectionInput {
     paymentMethod: PaymentMethod | null;
     accountId: string | null;
     billId: string | null;
+    notes?: string | null;
     isPayrollExpense: boolean;
     isInternalTransfer: boolean;
     date: Date;
@@ -148,6 +149,7 @@ export interface ProjectionInput {
     id: string;
     vendorName: string;
     category: string;
+    notes?: string | null;
     amount: Num;
     vatAmount: Num;
     vatEligible: boolean;
@@ -308,6 +310,30 @@ export function cashAccountFor(
   if (accountId && companyAccountIds.has(accountId)) return companyAccountCode(accountId);
   if (method === PaymentMethod.CASH) return ACC.CASH_ON_HAND;
   return ACC.BANK_UNASSIGNED;
+}
+
+/**
+ * What a supplier bill really is. Bills are also used to pay back loans and to
+ * refund clients; those are not costs.
+ * - LOAN: repays borrowed money (reduces the loan), unless the text shows it is
+ *   interest or a fee, which is a finance cost.
+ * - REFUND: pays back a client whose credit note left money owed to them
+ *   (settles the client's balance).
+ */
+export type BillKind = 'COST' | 'LOAN_REPAYMENT' | 'FINANCE_COST' | 'CLIENT_REFUND';
+const FINANCE_COST_TEXT = /interest|inyungu|\bfees?\b|charges?|notary|notaire/i;
+export function billKind(category: string | null | undefined, text?: string | null): BillKind {
+  const key = (category ?? '').toUpperCase().trim();
+  if (/^LOANS?$/.test(key)) return FINANCE_COST_TEXT.test(text ?? '') ? 'FINANCE_COST' : 'LOAN_REPAYMENT';
+  if (/^REFUNDS?$/.test(key)) return 'CLIENT_REFUND';
+  return 'COST';
+}
+
+function billPaymentClass(kind: BillKind): { cashFlowClass: CashFlowClass; cashFlowLabel: string } {
+  if (kind === 'LOAN_REPAYMENT') return { cashFlowClass: 'FINANCING', cashFlowLabel: 'Loan repayments' };
+  if (kind === 'CLIENT_REFUND') return { cashFlowClass: 'OPERATING', cashFlowLabel: 'Refunds to clients' };
+  if (kind === 'FINANCE_COST') return { cashFlowClass: 'OPERATING', cashFlowLabel: 'Loan interest & finance charges' };
+  return { cashFlowClass: 'OPERATING', cashFlowLabel: 'Payments to suppliers' };
 }
 
 function billExpenseAccount(category: string): string {
@@ -528,6 +554,9 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
 
   // 6. Supplier bills: cost (or input VAT) recognised against accounts payable.
   const billIds = new Set(input.bills.map((b) => b.id));
+  const billKindById = new Map(
+    input.bills.map((b) => [b.id, billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`)] as const),
+  );
   const billsSettledByExpense = new Set(
     input.expenses.filter((e) => e.billId && billIds.has(e.billId)).map((e) => e.billId as string),
   );
@@ -536,16 +565,31 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     // posts them once, from the TaxPayment record (Dr VAT payable / Cr cash).
     if (b.category === 'TAX_REMITTANCE') continue;
     const amount = num(b.amount);
-    const vat = b.vatEligible ? Math.min(num(b.vatAmount), amount) : 0;
+    const kind = billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`);
+    const vat = kind === 'COST' && b.vatEligible ? Math.min(num(b.vatAmount), amount) : 0;
+    const debitAccount =
+      kind === 'LOAN_REPAYMENT'
+        ? ACC.LOANS
+        : kind === 'CLIENT_REFUND'
+          ? ACC.AR
+          : kind === 'FINANCE_COST'
+            ? ACC.FINANCE_COSTS
+            : billExpenseAccount(b.category);
+    const payClass = billPaymentClass(kind);
     push({
       sourceType: 'BILL',
       sourceId: b.id,
       sourceKey: `BILL:${b.id}`,
       date: b.createdAt,
-      description: `Supplier bill — ${b.vendorName}`,
+      description:
+        kind === 'LOAN_REPAYMENT'
+          ? `Loan repayment due — ${b.vendorName}`
+          : kind === 'CLIENT_REFUND'
+            ? `Client refund due — ${b.vendorName}`
+            : `Supplier bill — ${b.vendorName}`,
       cashFlowClass: 'NONE',
       lines: [
-        dr(billExpenseAccount(b.category), amount - vat),
+        dr(debitAccount, amount - vat),
         dr(ACC.VAT_RECOVERABLE, vat, { memo: 'Input VAT' }),
         cr(ACC.AP, amount),
       ],
@@ -559,8 +603,8 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
         sourceKey: `BILL_PAYMENT:${b.id}`,
         date: b.paidAt,
         description: `Bill paid — ${b.vendorName}`,
-        cashFlowClass: 'OPERATING',
-        cashFlowLabel: 'Payments to suppliers',
+        cashFlowClass: payClass.cashFlowClass,
+        cashFlowLabel: payClass.cashFlowLabel,
         lines: [dr(ACC.AP, amount), cr(ACC.BANK_UNASSIGNED, amount)],
       });
     }
@@ -575,15 +619,29 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     const vat = e.inputVatEligible ? Math.min(num(e.inputVatAmount), amount) : 0;
 
     if (e.billId && billIds.has(e.billId)) {
+      const payClass = billPaymentClass(billKindById.get(e.billId) ?? 'COST');
       push({
         sourceType: 'EXPENSE',
         sourceId: e.id,
         sourceKey: `EXPENSE:${e.id}`,
         date: e.date,
         description: `Bill payment — ${e.vendorName}`,
-        cashFlowClass: 'OPERATING',
-        cashFlowLabel: 'Payments to suppliers',
+        cashFlowClass: payClass.cashFlowClass,
+        cashFlowLabel: payClass.cashFlowLabel,
         lines: [dr(ACC.AP, amount), cr(cash, amount)],
+      });
+      continue;
+    }
+    if (e.category === ExpenseCategory.LOAN && FINANCE_COST_TEXT.test(`${e.vendorName} ${e.notes ?? ''}`)) {
+      push({
+        sourceType: 'EXPENSE',
+        sourceId: e.id,
+        sourceKey: `EXPENSE:${e.id}`,
+        date: e.date,
+        description: `Loan interest / fees — ${e.vendorName}`,
+        cashFlowClass: 'OPERATING',
+        cashFlowLabel: 'Loan interest & finance charges',
+        lines: [dr(ACC.FINANCE_COSTS, amount), cr(cash, amount)],
       });
       continue;
     }

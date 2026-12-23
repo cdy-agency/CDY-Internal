@@ -74,6 +74,7 @@ export const ACC = {
   BAD_DEBTS: '5310',
   DISPOSAL_LOSS: '5320',
   OTHER_TAXES: '5330',
+  FINANCE_COSTS: '5340',
 } as const;
 
 export const SYSTEM_ACCOUNTS: AccountDef[] = [
@@ -124,6 +125,7 @@ export const SYSTEM_ACCOUNTS: AccountDef[] = [
   { code: ACC.BAD_DEBTS, name: 'Bad debts written off', type: X, subtype: SUBTYPE.BAD_DEBT },
   { code: ACC.DISPOSAL_LOSS, name: 'Loss on asset disposal', type: X, subtype: SUBTYPE.OPEX },
   { code: ACC.OTHER_TAXES, name: 'Other taxes & levies', type: X, subtype: SUBTYPE.OPEX },
+  { code: ACC.FINANCE_COSTS, name: 'Loan interest & finance charges', type: X, subtype: SUBTYPE.OPEX },
 ];
 
 export const EXPENSE_ACCOUNT: Record<ExpenseCategory, string> = {
