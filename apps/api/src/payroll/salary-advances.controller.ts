@@ -6,7 +6,6 @@ import { SalaryAdvancesService } from './salary-advances.service';
 import {
   CreateSalaryAdvanceDto,
   PaySalaryAdvanceDto,
-  RecordAdvanceRepaymentDto,
   RejectSalaryAdvanceDto,
   SalaryAdvanceFiltersDto,
   UpdateSalaryAdvanceDto,
@@ -91,13 +90,5 @@ export class SalaryAdvancesController {
   async pay(@Param('id') id: string, @Body() dto: PaySalaryAdvanceDto, @CurrentUser() user: JwtPayload) {
     const data = await this.advances.markPaid(id, dto, user.sub, user.email);
     return { data, message: 'Salary advance paid', statusCode: HttpStatus.OK };
-  }
-
-  @Post('advances/:id/repayments')
-  @RequirePermission('finance.payroll', 'write')
-  @ApiOperation({ summary: 'Record a direct (cash) repayment of an advance' })
-  async repay(@Param('id') id: string, @Body() dto: RecordAdvanceRepaymentDto, @CurrentUser() user: JwtPayload) {
-    const data = await this.advances.recordRepayment(id, dto, user.sub, user.email);
-    return { data, message: 'Repayment recorded', statusCode: HttpStatus.CREATED };
   }
 }

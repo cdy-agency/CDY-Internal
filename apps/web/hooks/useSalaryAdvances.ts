@@ -262,34 +262,3 @@ export function usePaySalaryAdvance() {
     onSuccess: invalidate,
   });
 }
-
-export function useRecordAdvanceRepayment() {
-  const invalidate = useInvalidateAdvances();
-  return useMutation({
-    mutationFn: async ({
-      id,
-      amount,
-      recoveredAt,
-      accountId,
-      notes,
-    }: {
-      id: string;
-      amount: number;
-      recoveredAt?: string;
-      accountId?: string;
-      notes?: string;
-    }): Promise<SalaryAdvance> => {
-      const res = await api.post<ApiResponse<SalaryAdvance>>(
-        `/payroll/advances/${id}/repayments`,
-        {
-          amount,
-          recoveredAt: recoveredAt || undefined,
-          accountId: accountId || undefined,
-          notes: notes || undefined,
-        },
-      );
-      return res.data.data;
-    },
-    onSuccess: invalidate,
-  });
-}

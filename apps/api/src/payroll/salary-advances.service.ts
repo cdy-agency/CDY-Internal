@@ -16,7 +16,6 @@ import { AuditService } from '../audit/audit.service';
 import {
   CreateSalaryAdvanceDto,
   PaySalaryAdvanceDto,
-  RecordAdvanceRepaymentDto,
   SalaryAdvanceFiltersDto,
   UpdateSalaryAdvanceDto,
 } from './dto/salary-advance.dto';
@@ -345,43 +344,6 @@ export class SalaryAdvancesService {
       paidFromAccountId: dto.paidFromAccountId ?? null,
     });
     return this.serialize(updated);
-  }
-
-  /** Employee repays (part of) the advance directly, outside payroll. */
-  async recordRepayment(id: string, dto: RecordAdvanceRepaymentDto, userId: string, userEmail: string) {
-    const result = await this.prisma.$transaction(async (tx) => {
-      const adv = await tx.salaryAdvance.findFirst({ where: { id } });
-      if (!adv) throw new NotFoundException('Salary advance not found');
-      if (!RECOVERABLE_STATUSES.includes(adv.status)) {
-        throw new BadRequestException('This advance has no outstanding balance to repay');
-      }
-      const outstanding = r2(Number(adv.amount) - Number(adv.recoveredAmount));
-      if (dto.amount > outstanding + 0.001) {
-        throw new BadRequestException(`Repayment exceeds the outstanding balance (${outstanding.toLocaleString()})`);
-      }
-      if (dto.accountId) {
-        const acc = await tx.companyAccount.findFirst({ where: { id: dto.accountId } });
-        if (!acc) throw new BadRequestException('Company account not found');
-      }
-      await tx.salaryAdvanceRecovery.create({
-        data: {
-          advanceId: id,
-          amount: dto.amount,
-          recoveredAt: dto.recoveredAt ? new Date(dto.recoveredAt) : new Date(),
-          method: 'CASH',
-          accountId: dto.accountId ?? null,
-          notes: dto.notes ?? null,
-          createdBy: userId,
-        },
-      });
-      await this.recompute(tx, id);
-      return tx.salaryAdvance.findFirstOrThrow({
-        where: { id },
-        include: { recoveries: { where: { deletedAt: null }, orderBy: { recoveredAt: 'asc' } } },
-      });
-    });
-    this.audit(userId, userEmail, 'salary_advance.repayment', id, { amount: dto.amount });
-    return this.serialize(result);
   }
 
   // ─── Payroll integration ─────────────────────────────────────

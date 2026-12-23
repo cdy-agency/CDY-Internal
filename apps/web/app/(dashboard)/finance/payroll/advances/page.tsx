@@ -20,7 +20,6 @@ import {
   useCancelSalaryAdvance,
   useCreateSalaryAdvance,
   usePaySalaryAdvance,
-  useRecordAdvanceRepayment,
   useRejectSalaryAdvance,
   useSalaryAdvance,
   useSalaryAdvances,
@@ -113,7 +112,7 @@ function ReceivableNote(): JSX.Element {
         A salary advance is a <span className="font-medium text-cdy-white">staff receivable</span>{' '}
         (an asset owed back to the company), <span className="font-medium text-cdy-white">not an expense</span>.
         Paying an advance moves cash into &ldquo;Staff advances receivable&rdquo;; it is recovered through
-        payroll deductions or cash repayments. The salary itself is expensed once, in the payroll run.
+        payroll deductions, following the recovery method chosen for the advance. The salary itself is expensed once, in the payroll run.
       </p>
     </div>
   );
@@ -243,7 +242,7 @@ function CreateAdvanceModal({
             {method === 'INSTALMENTS' &&
               'A fixed amount is deducted from each payroll until fully recovered.'}
             {method === 'MANUAL' &&
-              'Nothing is deducted automatically — finance enters the recovery on the payroll line or records cash repayments.'}
+              'Nothing is deducted automatically — finance enters the recovery amount on the payroll line.'}
           </span>
         </label>
         {method === 'INSTALMENTS' && (
@@ -423,94 +422,9 @@ function PayModal({ advance, onClose }: { advance: SalaryAdvance; onClose: () =>
   );
 }
 
-function RepaymentModal({
-  advance,
-  onClose,
-}: {
-  advance: SalaryAdvance;
-  onClose: () => void;
-}): JSX.Element {
-  const repay = useRecordAdvanceRepayment();
-  const [amount, setAmount] = useState(String(advance.outstanding));
-  const [recoveredAt, setRecoveredAt] = useState(today());
-  const [accountId, setAccountId] = useState('');
-  const [notes, setNotes] = useState('');
-  const amountNum = parseFloat(amount) || 0;
-
-  async function submit(): Promise<void> {
-    if (amountNum < 1) return void toast.error('Enter an amount');
-    if (amountNum > advance.outstanding + 0.001) {
-      return void toast.error('Repayment exceeds the outstanding balance');
-    }
-    try {
-      await repay.mutateAsync({
-        id: advance.id,
-        amount: amountNum,
-        recoveredAt,
-        accountId,
-        notes: notes.trim(),
-      });
-      toast.success('Repayment recorded');
-      onClose();
-    } catch {
-      /* interceptor */
-    }
-  }
-
-  return (
-    <Modal title={`Record cash repayment — ${advance.employeeName}`} onClose={onClose}>
-      <div className="space-y-3">
-        <p className="text-sm text-cdy-muted">
-          Outstanding:{' '}
-          <span className="font-medium text-cdy-white">
-            {formatCurrency(advance.outstanding, advance.currency)}
-          </span>
-        </p>
-        <label className="block text-sm text-cdy-muted">
-          Amount repaid
-          <Input
-            type="number"
-            min={1}
-            max={advance.outstanding}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="mt-1"
-          />
-        </label>
-        <label className="block text-sm text-cdy-muted">
-          Date received
-          <Input
-            type="date"
-            value={recoveredAt}
-            onChange={(e) => setRecoveredAt(e.target.value)}
-            className="mt-1"
-          />
-        </label>
-        <AccountSelect label="Received into (company account)" value={accountId} onChange={setAccountId} />
-        <label className="block text-sm text-cdy-muted">
-          Notes (optional)
-          <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1" />
-        </label>
-      </div>
-      <div className="mt-6 flex justify-end gap-3">
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button
-          className="bg-cdy-red hover:bg-cdy-red/90"
-          disabled={repay.isPending}
-          onClick={() => void submit()}
-        >
-          {repay.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Record repayment'}
-        </Button>
-      </div>
-    </Modal>
-  );
-}
-
 // ─── Detail ─────────────────────────────────────────────────────────────────
 
-type SubAction = 'reject' | 'pay' | 'repay' | null;
+type SubAction = 'reject' | 'pay' | null;
 
 function AdvanceDetailModal({
   advanceId,
@@ -549,7 +463,6 @@ function AdvanceDetailModal({
 
   const isOwn = !!advance && advance.employeeId === currentUserId;
   const unpaid = advance?.status === 'PENDING' || advance?.status === 'APPROVED';
-  const recoverable = advance?.status === 'PAID' || advance?.status === 'PARTIALLY_RECOVERED';
 
   return (
     <>
@@ -656,7 +569,7 @@ function AdvanceDetailModal({
               )}
             </div>
 
-            {canWrite && (unpaid || recoverable) && (
+            {canWrite && unpaid && (
               <PermissionGate feature="finance.payroll" action="write">
                 <div className="flex flex-wrap justify-end gap-2 border-t border-cdy-navy-border pt-4">
                   {advance.status === 'PENDING' && (
@@ -685,11 +598,6 @@ function AdvanceDetailModal({
                       </Button>
                     </>
                   )}
-                  {recoverable && (
-                    <Button size="sm" className="bg-cdy-red hover:bg-cdy-red/90" onClick={() => setSub('repay')}>
-                      Record cash repayment
-                    </Button>
-                  )}
                 </div>
               </PermissionGate>
             )}
@@ -704,7 +612,6 @@ function AdvanceDetailModal({
 
       {advance && sub === 'reject' && <RejectModal advance={advance} onClose={() => setSub(null)} />}
       {advance && sub === 'pay' && <PayModal advance={advance} onClose={() => setSub(null)} />}
-      {advance && sub === 'repay' && <RepaymentModal advance={advance} onClose={() => setSub(null)} />}
       {advance && confirmCancel && (
         <Modal title="Cancel this advance?" onClose={() => setConfirmCancel(false)}>
           <p className="text-sm text-cdy-muted">

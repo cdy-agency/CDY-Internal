@@ -107,26 +107,6 @@ export class PaySalaryAdvanceDto {
   paidFromAccountId?: string;
 }
 
-export class RecordAdvanceRepaymentDto {
-  @Type(() => Number)
-  @IsNumber()
-  @Min(1)
-  amount!: number;
-
-  @IsOptional()
-  @IsDateString()
-  recoveredAt?: string;
-
-  /** Company account the cash was paid back into. */
-  @IsOptional()
-  @IsString()
-  accountId?: string;
-
-  @IsOptional()
-  @IsString()
-  notes?: string;
-}
-
 export class SalaryAdvanceFiltersDto {
   @IsOptional()
   @IsString()
