@@ -25,6 +25,7 @@ interface CeoFinanceOverview {
   asOf: string;
   totalBusinessRevenue: number;
   totalCashInflows: number;
+  totalBadDebts?: number;
   totalOperatingExpenses: number;
   netProfit: number;
   totalCashAndBank: number;
@@ -215,13 +216,15 @@ export function CeoOverviewSection(): JSX.Element {
   const financeCards = f
     ? [
         { label: 'Total revenue', value: formatCurrency(f.totalBusinessRevenue), sub: 'excl. VAT, loans, capital' },
-        { label: 'Total income', value: formatCurrency(f.totalCashInflows), sub: 'cash inflows' },
-        { label: 'Total expenses', value: formatCurrency(f.totalOperatingExpenses) },
+        { label: 'Bad debts', value: formatCurrency(f.totalBadDebts ?? 0), sub: 'invoices written off' },
+        { label: 'Running costs', value: formatCurrency(f.totalOperatingExpenses), sub: 'payroll, opex, depreciation' },
         {
-          label: 'Net profit',
+          label: 'Net income (profit)',
+          sub: 'revenue − bad debts − running costs',
           value: formatCurrency(f.netProfit),
           tone: f.netProfit >= 0 ? ('positive' as const) : ('negative' as const),
         },
+        { label: 'Cash in', value: formatCurrency(f.totalCashInflows), sub: 'money received, incl. loans' },
         { label: 'Total cash & bank', value: formatCurrency(f.totalCashAndBank), href: '/finance' },
         { label: 'Reserved money', value: formatCurrency(f.totalReservedMoney), href: '/finance/reserve' },
         {
@@ -361,7 +364,7 @@ export function CeoOverviewSection(): JSX.Element {
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="rounded-lg border border-cdy-navy-border bg-cdy-navy p-4">
               <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-cdy-white">
-                Revenue, income & expenses
+                Revenue, cash in & running costs
               </p>
               {isLoading || !g ? (
                 <Skeleton className="h-[180px] w-full" />
@@ -373,8 +376,8 @@ export function CeoOverviewSection(): JSX.Element {
                   labels={g.performance.map((p) => shortLabel(p.label))}
                   series={[
                     { label: 'Revenue', color: '#60a5fa', data: g.performance.map((p) => p.revenue) },
-                    { label: 'Income', color: '#34d399', data: g.performance.map((p) => p.income) },
-                    { label: 'Expenses', color: '#f87171', data: g.performance.map((p) => p.expenses) },
+                    { label: 'Cash in', color: '#34d399', data: g.performance.map((p) => p.income) },
+                    { label: 'Running costs', color: '#f87171', data: g.performance.map((p) => p.expenses) },
                   ]}
                 />
               )}

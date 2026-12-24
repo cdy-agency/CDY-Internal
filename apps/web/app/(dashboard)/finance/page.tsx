@@ -234,12 +234,12 @@ export default function FinanceDashboard(): JSX.Element {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <SectionCard>
           <p className="text-xs font-medium uppercase tracking-wide text-blue-400">
-            Total Income — {periodLabel}
+            Cash in — {periodLabel}
           </p>
           <p className="mt-2 text-2xl font-bold text-cdy-white">
             {isLoading ? '—' : formatCurrency(displayIncome)}
           </p>
-          <p className="mt-1 text-xs text-cdy-muted">Invoice + direct income</p>
+          <p className="mt-1 text-xs text-cdy-muted">Money received: invoice payments + direct income</p>
         </SectionCard>
         <SectionCard>
           <p className="text-xs font-medium uppercase tracking-wide text-red-400">
@@ -257,7 +257,7 @@ export default function FinanceDashboard(): JSX.Element {
           <p className={`mt-2 text-2xl font-bold ${displayBalance >= 0 ? 'text-cdy-white' : 'text-orange-400'}`}>
             {isLoading ? '—' : formatCurrency(displayBalance)}
           </p>
-          <p className="mt-1 text-xs text-cdy-muted">Income − Expenses</p>
+          <p className="mt-1 text-xs text-cdy-muted">Cash in − Expenses</p>
         </SectionCard>
       </div>
 
@@ -814,9 +814,10 @@ const POSITION_GROUPS: { title: string; figures: PositionFigure[] }[] = [
     title: 'Performance — period',
     figures: [
       { key: 'totalBusinessRevenue', label: 'Total Business Revenue', hint: 'Earned revenue, excl. VAT, loans & capital' },
-      { key: 'totalCashInflows', label: 'Total Cash Inflows (income)', hint: 'All money received into operating cash' },
-      { key: 'totalOperatingExpenses', label: 'Total Operating Expenses', hint: 'Payroll, opex, depreciation, bad debts' },
-      { key: 'netProfit', label: 'Net Profit', hint: 'Revenue + other income − expenses', tone: 'signed' },
+      { key: 'totalBadDebts', label: 'Bad debts written off', hint: 'Invoices that will not be paid; taken off revenue' },
+      { key: 'totalOperatingExpenses', label: 'Running costs', hint: 'Payroll, opex, depreciation' },
+      { key: 'netProfit', label: 'Net income (profit)', hint: 'Revenue − bad debts + other income − running costs', tone: 'signed' },
+      { key: 'totalCashInflows', label: 'Cash in', hint: 'All money received, incl. loans & capital — not income' },
     ],
   },
   {
@@ -922,8 +923,8 @@ function FinancialPositionSection({
 
 const PERF_SERIES = [
   { key: 'revenue', label: 'Revenue', color: '#60A5FA', description: 'Earned business revenue (excl. VAT, loans, capital)' },
-  { key: 'income', label: 'Income', color: '#4ADE80', description: 'Cash actually received' },
-  { key: 'expenses', label: 'Expenses', color: '#F87171', description: 'All expenses' },
+  { key: 'income', label: 'Cash in', color: '#4ADE80', description: 'Cash actually received, incl. loans' },
+  { key: 'expenses', label: 'Running costs', color: '#F87171', description: 'Payroll, opex, depreciation (excl. bad debts)' },
 ] as const;
 
 function compactMoney(v: number): string {
@@ -960,7 +961,7 @@ function PerformanceBars({ data }: { data: PerformanceData }): JSX.Element {
         viewBox={`0 0 ${width} ${height}`}
         className="w-full"
         role="img"
-        aria-label="Revenue, income and expenses chart"
+        aria-label="Revenue, cash in and running costs chart"
       >
         {ticks.map((t, i) => (
           <g key={i}>
@@ -1029,8 +1030,13 @@ function PerformanceBars({ data }: { data: PerformanceData }): JSX.Element {
               {ps.label}: <span className="font-mono text-cdy-white">{formatCurrency(hov[ps.key])}</span>
             </p>
           ))}
+          {(hov.badDebts ?? 0) !== 0 && (
+            <p className="text-cdy-muted">
+              Bad debts: <span className="font-mono text-cdy-white">{formatCurrency(hov.badDebts ?? 0)}</span>
+            </p>
+          )}
           <p className="mt-1 text-cdy-muted">
-            Net profit:{' '}
+            Net income (profit):{' '}
             <span className={`font-mono ${hov.netProfit >= 0 ? 'text-green-400' : 'text-orange-400'}`}>
               {formatCurrency(hov.netProfit)}
             </span>
@@ -1047,12 +1053,9 @@ const GRANULARITY_OPTIONS: { value: Granularity; label: string }[] = [
   { value: 'year', label: 'Yearly' },
 ];
 
-/** Explains why expenses exceed cash paid out: costs that never left an account. */
-function nonCashNote(badDebts: number, depreciation: number): string {
-  const parts: string[] = [];
-  if (badDebts > 0.005) parts.push(`bad debts ${formatCurrency(badDebts)}`);
-  if (depreciation > 0.005) parts.push(`depreciation ${formatCurrency(depreciation)}`);
-  return parts.length ? `of which not paid in cash: ${parts.join(', ')}` : '';
+/** Explains why running costs can exceed cash paid out: depreciation never leaves an account. */
+function nonCashNote(depreciation: number): string {
+  return depreciation > 0.005 ? `of which not paid in cash: depreciation ${formatCurrency(depreciation)}` : '';
 }
 
 function PerformanceSection(): JSX.Element {
@@ -1074,7 +1077,7 @@ function PerformanceSection(): JSX.Element {
 
   return (
     <SectionCard
-      title="Revenue, income & expenses"
+      title="Revenue, cash in & running costs"
       action={
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
@@ -1161,7 +1164,7 @@ function PerformanceSection(): JSX.Element {
             </button>
           ))}
           <span className="text-[11px] text-cdy-dim">
-            Source filter applies to revenue & income; expenses are always the total.
+            Source filter applies to revenue & cash in; bad debts and running costs are always the total.
           </span>
         </div>
       )}
@@ -1179,25 +1182,37 @@ function PerformanceSection(): JSX.Element {
         </div>
       ) : !data || !hasData ? (
         <p className="py-10 text-center text-sm text-cdy-muted">
-          No revenue, income or expenses recorded for this range.
+          No revenue, cash in or costs recorded for this range.
         </p>
       ) : (
         <>
           <PerformanceBars data={data} />
-          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-cdy-navy-border pt-3 sm:grid-cols-4">
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-cdy-navy-border pt-3 sm:grid-cols-3 lg:grid-cols-5">
             {[
-              { label: 'Revenue', value: data.totals.revenue, cls: 'text-blue-400' },
-              { label: 'Income', value: data.totals.income, cls: 'text-green-400' },
+              { label: 'Revenue', value: data.totals.revenue, cls: 'text-blue-400', note: 'Services billed, excl. VAT' },
               {
-                label: 'Expenses',
-                value: data.totals.expenses,
-                cls: 'text-red-400',
-                note: nonCashNote(data.totals.badDebts ?? 0, data.totals.depreciation ?? 0),
+                label: 'Bad debts',
+                value: data.totals.badDebts ?? 0,
+                cls: 'text-orange-300',
+                note: 'Invoices written off; taken off revenue',
               },
               {
-                label: 'Net profit',
+                label: 'Running costs',
+                value: data.totals.expenses,
+                cls: 'text-red-400',
+                note: nonCashNote(data.totals.depreciation ?? 0) || 'Payroll, suppliers, rent, office…',
+              },
+              {
+                label: 'Net income (profit)',
                 value: data.totals.netProfit,
                 cls: data.totals.netProfit >= 0 ? 'text-cdy-white' : 'text-orange-400',
+                note: 'Revenue − bad debts − running costs',
+              },
+              {
+                label: 'Cash in',
+                value: data.totals.income,
+                cls: 'text-green-400',
+                note: 'Money received, incl. loans — not income',
               },
             ].map((t) => (
               <div key={t.label}>
@@ -1217,7 +1232,7 @@ function PerformanceSection(): JSX.Element {
                   <tr className="text-left text-cdy-dim">
                     <th className="pb-1 font-medium">Source</th>
                     <th className="pb-1 text-right font-medium">Revenue</th>
-                    <th className="pb-1 text-right font-medium">Income (cash)</th>
+                    <th className="pb-1 text-right font-medium">Cash in</th>
                   </tr>
                 </thead>
                 <tbody>

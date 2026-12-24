@@ -81,14 +81,26 @@ export default function ProfitAndLossPage(): JSX.Element {
           ],
         },
         {
-          title: 'Expenses',
+          title: 'Bad debts (invoices written off)',
+          rows: [
+            ...data.badDebts.lines.map<TableRow>((l) => ({ label: l.label, current: -l.amount, kind: 'line' })),
+            {
+              label: 'Less: bad debts',
+              current: -data.badDebts.total,
+              previous: data.comparison.badDebts !== undefined ? -data.comparison.badDebts : undefined,
+              kind: 'subtotal',
+            },
+            { label: 'REVENUE AFTER BAD DEBTS', current: data.revenueAfterBadDebts, kind: 'total' },
+          ],
+        },
+        {
+          title: 'Running costs',
           rows: [
             ...groupRows('Payroll & staff costs', data.expenses.payroll),
             ...groupRows('Operating expenses', data.expenses.operating),
             ...groupRows('Depreciation', data.expenses.depreciation),
-            ...groupRows('Bad debts', data.expenses.badDebts),
             {
-              label: 'TOTAL EXPENSES',
+              label: 'TOTAL RUNNING COSTS',
               current: data.expenses.total,
               previous: data.comparison.expenses,
               kind: 'total',
@@ -107,7 +119,7 @@ export default function ProfitAndLossPage(): JSX.Element {
             })),
             { label: 'Total other income', current: data.otherIncome.total, kind: 'subtotal' },
             {
-              label: 'NET PROFIT',
+              label: 'NET INCOME (NET PROFIT)',
               current: data.netProfit,
               previous: data.comparison.netProfit,
               kind: 'highlight',
@@ -121,6 +133,7 @@ export default function ProfitAndLossPage(): JSX.Element {
     !!data &&
     data.revenue.total === 0 &&
     data.expenses.total === 0 &&
+    data.badDebts.total === 0 &&
     data.otherIncome.total === 0 &&
     data.comparison.revenue === 0 &&
     data.comparison.expenses === 0;
@@ -204,8 +217,14 @@ export default function ProfitAndLossPage(): JSX.Element {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {[
                 { label: 'Revenue', value: data.revenue.total, prev: data.comparison.revenue, better: true },
-                { label: 'Expenses', value: data.expenses.total, prev: data.comparison.expenses, better: false },
-                { label: 'Net profit', value: data.netProfit, prev: data.comparison.netProfit, better: true },
+                {
+                  label: 'Bad debts',
+                  value: data.badDebts.total,
+                  prev: data.comparison.badDebts ?? 0,
+                  better: false,
+                },
+                { label: 'Running costs', value: data.expenses.total, prev: data.comparison.expenses, better: false },
+                { label: 'Net income (profit)', value: data.netProfit, prev: data.comparison.netProfit, better: true },
               ].map((c) => (
                 <div key={c.label} className="rounded-lg border border-cdy-navy-border bg-cdy-navy-light p-4">
                   <p className="text-xs text-cdy-muted">{c.label}</p>

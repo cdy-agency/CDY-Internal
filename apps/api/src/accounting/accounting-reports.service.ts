@@ -165,16 +165,20 @@ export class AccountingReportsService {
       const depreciation = toLines(b.filter((a) => a.subtype === SUBTYPE.DEPRECIATION));
       const badDebts = toLines(b.filter((a) => a.subtype === SUBTYPE.BAD_DEBT));
       const totalRevenue = total(revenue);
-      const totalExpenses = r2(total(payroll) + total(operating) + total(depreciation) + total(badDebts));
-      const operatingProfit = r2(totalRevenue - totalExpenses);
+      // Bad debts are their own line between revenue and running costs.
+      const totalBadDebts = total(badDebts);
+      const revenueAfterBadDebts = r2(totalRevenue - totalBadDebts);
+      const totalExpenses = r2(total(payroll) + total(operating) + total(depreciation));
+      const operatingProfit = r2(revenueAfterBadDebts - totalExpenses);
       const netProfit = r2(operatingProfit + total(otherIncome));
       return {
         revenue: { lines: revenue, total: totalRevenue },
+        badDebts: { lines: badDebts, total: totalBadDebts },
+        revenueAfterBadDebts,
         expenses: {
           payroll: { lines: payroll, total: total(payroll) },
           operating: { lines: operating, total: total(operating) },
           depreciation: { lines: depreciation, total: total(depreciation) },
-          badDebts: { lines: badDebts, total: total(badDebts) },
           total: totalExpenses,
         },
         operatingProfit,
@@ -191,11 +195,14 @@ export class AccountingReportsService {
       ...current,
       comparison: {
         revenue: previous.revenue.total,
+        badDebts: previous.badDebts.total,
         expenses: previous.expenses.total,
         netProfit: previous.netProfit,
       },
       notes: [
         'Revenue excludes VAT, loans and capital contributions.',
+        'Bad debts (invoices written off) are shown on their own line, before running costs.',
+        'No income tax is recorded in the books, so net profit is before income tax.',
         'Asset purchases are capitalised and expensed through depreciation.',
         'Internal transfers to and from reserves are excluded.',
       ],
@@ -390,6 +397,7 @@ export class AccountingReportsService {
       asOf: asOf.toISOString(),
       totalBusinessRevenue: period.revenue,
       totalCashInflows: period.income,
+      totalBadDebts: period.badDebts,
       totalOperatingExpenses: period.expenses,
       netProfit: period.netProfit,
       totalCashAndBank: cashAndBank,

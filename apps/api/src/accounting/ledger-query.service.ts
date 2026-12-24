@@ -130,10 +130,12 @@ export class LedgerQueryService {
    *   loans, capital and other non-operating inflows)
    * - income: all money received into operating cash (revenue receipts,
    *   loans, capital, other inflows); internal reserve transfers excluded
-   * - expenses: every P&L expense (payroll, opex, depreciation, bad debts);
-   *   asset purchases are capitalised, so excluded
-   * - badDebts / depreciation: the parts of expenses that never left a cash
-   *   account, so the dashboard can explain why expenses exceed cash paid out
+   * - expenses: running costs (payroll, opex, depreciation); asset purchases
+   *   are capitalised, so excluded. Bad debts are NOT in expenses: they are
+   *   their own line, taken off revenue before profit.
+   * - badDebts: invoices written off in the period
+   * - depreciation: the part of expenses that never left a cash account
+   * - netProfit: revenue − bad debts + other income − expenses
    */
   totalsFromRows(rows: PeriodRow[], categories?: IncomeCategory[]) {
     const catOk = (c: IncomeCategory | null) => !categories?.length || (c !== null && categories.includes(c));
@@ -146,8 +148,8 @@ export class LedgerQueryService {
     for (const r of rows) {
       if (r.subtype === SUBTYPE.REVENUE && catOk(r.incomeCategory)) revenue += r.credit - r.debit;
       if (r.subtype === SUBTYPE.OTHER_INCOME) otherIncome += r.credit - r.debit;
-      if (r.type === LedgerAccountType.EXPENSE) expenses += r.debit - r.credit;
       if (r.subtype === SUBTYPE.BAD_DEBT) badDebts += r.debit - r.credit;
+      else if (r.type === LedgerAccountType.EXPENSE) expenses += r.debit - r.credit;
       if (r.subtype === SUBTYPE.DEPRECIATION) depreciation += r.debit - r.credit;
       if (
         (r.subtype === SUBTYPE.CASH || r.subtype === SUBTYPE.BANK) &&
@@ -163,7 +165,7 @@ export class LedgerQueryService {
       expenses: r2(expenses),
       badDebts: r2(badDebts),
       depreciation: r2(depreciation),
-      netProfit: r2(revenue + otherIncome - expenses),
+      netProfit: r2(revenue - badDebts + otherIncome - expenses),
     };
   }
 

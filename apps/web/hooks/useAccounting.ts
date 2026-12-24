@@ -113,18 +113,19 @@ export interface LedgerProfitAndLoss {
   period: { from: string; to: string };
   previousPeriod: { from: string; to: string };
   revenue: LineGroup;
+  badDebts: LineGroup;
+  revenueAfterBadDebts: number;
   expenses: {
     payroll: LineGroup;
     operating: LineGroup;
     depreciation: LineGroup;
-    badDebts: LineGroup;
     total: number;
   };
   operatingProfit: number;
   otherIncome: LineGroup;
   netProfit: number;
   netMargin: number;
-  comparison: { revenue: number; expenses: number; netProfit: number };
+  comparison: { revenue: number; badDebts?: number; expenses: number; netProfit: number };
   notes: string[];
 }
 
@@ -187,9 +188,11 @@ export interface LedgerCashFlowForecast {
 export interface PerformanceTotals {
   revenue: number;
   income: number;
+  /** Running costs: payroll, opex, depreciation. Excludes bad debts. */
   expenses: number;
-  /** Parts of expenses that were never paid in cash. */
+  /** Invoices written off: their own line, taken off revenue before profit. */
   badDebts?: number;
+  /** The part of expenses that never left a cash account. */
   depreciation?: number;
   netProfit: number;
 }
@@ -209,6 +212,7 @@ export interface FinanceOverview {
   asOf: string;
   totalBusinessRevenue: number;
   totalCashInflows: number;
+  totalBadDebts: number;
   totalOperatingExpenses: number;
   netProfit: number;
   totalCashAndBank: number;
