@@ -18,9 +18,11 @@ import { CurrentUser, JwtPayload } from '../auth/decorators/current-user.decorat
 import { AccountingReportsService } from './accounting-reports.service';
 import { AssetsService } from './assets.service';
 import { CashFlowForecastService } from './cash-flow-forecast.service';
+import { DashboardService } from './dashboard.service';
 import {
   AsOfDto,
   CreateManualJournalDto,
+  DashboardQueryDto,
   DateRangeDto,
   ForecastQueryDto,
   JournalQueryDto,
@@ -50,6 +52,7 @@ export class AccountingController {
     private readonly vat: VatService,
     private readonly assets: AssetsService,
     private readonly moneyFlows: MoneyFlowsService,
+    private readonly dashboard: DashboardService,
   ) {}
 
   // ─── Accounting reports ───────────────────────────────────────
@@ -94,6 +97,13 @@ export class AccountingController {
   @ApiOperation({ summary: 'Finance dashboard key figures for a period' })
   async overview(@Query() q: DateRangeDto) {
     return ok(await this.reports.financeOverview(q.from, q.to));
+  }
+
+  @Get('dashboard')
+  @RequirePermission('finance.dashboard', 'read')
+  @ApiOperation({ summary: 'Finance dashboard for one of seven period views (this month … overall)' })
+  async financeDashboard(@Query() q: DashboardQueryDto) {
+    return ok(await this.dashboard.get(q.view ?? 'this_month'));
   }
 
   @Get('money-flows')

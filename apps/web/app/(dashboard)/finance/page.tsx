@@ -10,6 +10,7 @@ import { formatCurrency } from '@/lib/utils';
 import { PermissionGate } from '@/components/PermissionGate';
 import { Button } from '@/components/ui/button';
 import { DirectIncomeDrawer } from '@/components/finance/directIncome/DirectIncomeDrawer';
+import { PeriodDashboard } from '@/components/finance/dashboard/PeriodDashboard';
 import {
   useFinanceOverview,
   usePerformance,
@@ -141,6 +142,13 @@ export default function FinanceDashboard(): JSX.Element {
           filter — toggle it from the CEO dashboard).
         </div>
       )}
+
+      {/* Finance dashboard — seven period views, from the ledger */}
+      <PeriodDashboard />
+
+      <div className="border-t border-cdy-navy-border pt-4">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-cdy-muted">More detail</h2>
+      </div>
 
       {/* Date range filter + Record Income */}
       <div className="flex flex-wrap items-center justify-between gap-3">

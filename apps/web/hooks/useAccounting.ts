@@ -816,3 +816,83 @@ export function useMoneyFlows(params: { from?: string; to?: string }) {
     staleTime: 60_000,
   });
 }
+
+// ─── Finance dashboard: seven period views (GET /accounting/dashboard) ──
+
+export const DASHBOARD_VIEWS = [
+  { id: 'this_month', label: 'This month' },
+  { id: 'this_quarter', label: 'This quarter' },
+  { id: 'this_year', label: 'This year' },
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'quarterly', label: 'Quarterly' },
+  { id: 'annually', label: 'Annually' },
+  { id: 'overall', label: 'Overall' },
+] as const;
+export type DashboardView = (typeof DASHBOARD_VIEWS)[number]['id'];
+
+export interface DashboardFigures {
+  revenue: number;
+  badDebts: number;
+  costs: number;
+  profit: number;
+  margin: number | null;
+  cashIn: number;
+  cashFromBusiness: number;
+  loansIn: number;
+  fromReserve: number;
+  cashOut: number;
+  costsPaid: number;
+  netCash: number;
+  unrecordedOut: number;
+}
+
+export interface DashboardPeriod extends DashboardFigures {
+  key: string;
+  label: string;
+  from: string;
+  to: string;
+  partial: boolean;
+}
+
+export interface DashboardAmount {
+  label: string;
+  amount: number;
+}
+
+export interface FinanceDashboardData {
+  view: DashboardView;
+  layout: 'single' | 'series' | 'overall';
+  title: string;
+  subtitle: string;
+  unit: Granularity;
+  booksStart: string;
+  from: string;
+  to: string;
+  current: DashboardFigures;
+  previous: DashboardFigures | null;
+  previousLabel: string | null;
+  periods: DashboardPeriod[];
+  balances: {
+    cashNow: number;
+    reserve: number;
+    receivables: number;
+    overdueCount: number;
+    overdueAmount: number;
+    payables: number;
+    loans: number;
+  };
+  costsByCategory: DashboardAmount[];
+  revenueByClient: DashboardAmount[];
+  revenueByType: DashboardAmount[];
+  moneyIn: DashboardAmount[];
+  moneyOut: DashboardAmount[];
+  alerts: { title: string; text: string; href?: string }[];
+}
+
+export function useFinanceDashboard(view: DashboardView) {
+  return useQuery({
+    queryKey: ['accounting', 'dashboard', view],
+    queryFn: () => getData<FinanceDashboardData>(`/accounting/dashboard${buildQs({ view })}`),
+    staleTime: 60_000,
+  });
+}

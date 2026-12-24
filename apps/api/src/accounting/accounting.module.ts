@@ -3,6 +3,7 @@ import { AccountingController } from './accounting.controller';
 import { AccountingReportsService } from './accounting-reports.service';
 import { AssetsService } from './assets.service';
 import { CashFlowForecastService } from './cash-flow-forecast.service';
+import { DashboardService } from './dashboard.service';
 import { LedgerQueryService } from './ledger-query.service';
 import { LedgerSyncService } from './ledger-sync.service';
 import { ManualJournalsService } from './manual-journals.service';
@@ -26,6 +27,7 @@ import { VatService } from './vat.service';
     AssetsService,
     ManualJournalsService,
     MoneyFlowsService,
+    DashboardService,
   ],
   exports: [LedgerSyncService, LedgerQueryService, AccountingReportsService, AssetsService, VatService],
 })

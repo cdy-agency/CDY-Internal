@@ -14,6 +14,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { DASHBOARD_VIEWS, DashboardView } from '../dashboard.service';
 import { IncomeCategory } from '@prisma/client';
 
 const toArray = ({ value }: { value: unknown }) =>
@@ -25,6 +26,12 @@ const toArray = ({ value }: { value: unknown }) =>
           .split(',')
           .map((v) => v.trim())
           .filter(Boolean);
+
+export class DashboardQueryDto {
+  @IsOptional()
+  @IsIn(DASHBOARD_VIEWS)
+  view?: DashboardView;
+}
 
 export class DateRangeDto {
   @IsOptional()
