@@ -188,6 +188,9 @@ export interface PerformanceTotals {
   revenue: number;
   income: number;
   expenses: number;
+  /** Parts of expenses that were never paid in cash. */
+  badDebts?: number;
+  depreciation?: number;
   netProfit: number;
 }
 

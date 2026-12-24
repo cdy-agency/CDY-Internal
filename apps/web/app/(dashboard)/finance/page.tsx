@@ -1047,6 +1047,14 @@ const GRANULARITY_OPTIONS: { value: Granularity; label: string }[] = [
   { value: 'year', label: 'Yearly' },
 ];
 
+/** Explains why expenses exceed cash paid out: costs that never left an account. */
+function nonCashNote(badDebts: number, depreciation: number): string {
+  const parts: string[] = [];
+  if (badDebts > 0.005) parts.push(`bad debts ${formatCurrency(badDebts)}`);
+  if (depreciation > 0.005) parts.push(`depreciation ${formatCurrency(depreciation)}`);
+  return parts.length ? `of which not paid in cash: ${parts.join(', ')}` : '';
+}
+
 function PerformanceSection(): JSX.Element {
   const [granularity, setGranularity] = useState<Granularity>('month');
   const [categories, setCategories] = useState<IncomeCategory[]>([]);
@@ -1180,7 +1188,12 @@ function PerformanceSection(): JSX.Element {
             {[
               { label: 'Revenue', value: data.totals.revenue, cls: 'text-blue-400' },
               { label: 'Income', value: data.totals.income, cls: 'text-green-400' },
-              { label: 'Expenses', value: data.totals.expenses, cls: 'text-red-400' },
+              {
+                label: 'Expenses',
+                value: data.totals.expenses,
+                cls: 'text-red-400',
+                note: nonCashNote(data.totals.badDebts ?? 0, data.totals.depreciation ?? 0),
+              },
               {
                 label: 'Net profit',
                 value: data.totals.netProfit,
@@ -1190,6 +1203,7 @@ function PerformanceSection(): JSX.Element {
               <div key={t.label}>
                 <p className="text-xs text-cdy-dim">{t.label} — range total</p>
                 <p className={`font-mono text-sm font-semibold ${t.cls}`}>{formatCurrency(t.value)}</p>
+                {'note' in t && t.note && <p className="mt-0.5 text-[11px] text-cdy-dim">{t.note}</p>}
               </div>
             ))}
           </div>

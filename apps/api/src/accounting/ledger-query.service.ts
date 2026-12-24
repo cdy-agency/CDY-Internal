@@ -132,6 +132,8 @@ export class LedgerQueryService {
    *   loans, capital, other inflows); internal reserve transfers excluded
    * - expenses: every P&L expense (payroll, opex, depreciation, bad debts);
    *   asset purchases are capitalised, so excluded
+   * - badDebts / depreciation: the parts of expenses that never left a cash
+   *   account, so the dashboard can explain why expenses exceed cash paid out
    */
   totalsFromRows(rows: PeriodRow[], categories?: IncomeCategory[]) {
     const catOk = (c: IncomeCategory | null) => !categories?.length || (c !== null && categories.includes(c));
@@ -139,10 +141,14 @@ export class LedgerQueryService {
     let otherIncome = 0;
     let income = 0;
     let expenses = 0;
+    let badDebts = 0;
+    let depreciation = 0;
     for (const r of rows) {
       if (r.subtype === SUBTYPE.REVENUE && catOk(r.incomeCategory)) revenue += r.credit - r.debit;
       if (r.subtype === SUBTYPE.OTHER_INCOME) otherIncome += r.credit - r.debit;
       if (r.type === LedgerAccountType.EXPENSE) expenses += r.debit - r.credit;
+      if (r.subtype === SUBTYPE.BAD_DEBT) badDebts += r.debit - r.credit;
+      if (r.subtype === SUBTYPE.DEPRECIATION) depreciation += r.debit - r.credit;
       if (
         (r.subtype === SUBTYPE.CASH || r.subtype === SUBTYPE.BANK) &&
         INFLOW_SOURCE_TYPES.includes(r.sourceType) &&
@@ -155,6 +161,8 @@ export class LedgerQueryService {
       revenue: r2(revenue),
       income: r2(income),
       expenses: r2(expenses),
+      badDebts: r2(badDebts),
+      depreciation: r2(depreciation),
       netProfit: r2(revenue + otherIncome - expenses),
     };
   }
