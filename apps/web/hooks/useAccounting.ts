@@ -889,10 +889,12 @@ export interface FinanceDashboardData {
   alerts: { title: string; text: string; href?: string }[];
 }
 
-export function useFinanceDashboard(view: DashboardView) {
+/** source 'ceo' reads the same dashboard through the CEO route (ceo.dashboard permission). */
+export function useFinanceDashboard(view: DashboardView, source: 'finance' | 'ceo' = 'finance') {
+  const path = source === 'ceo' ? '/ceo/finance-dashboard' : '/accounting/dashboard';
   return useQuery({
-    queryKey: ['accounting', 'dashboard', view],
-    queryFn: () => getData<FinanceDashboardData>(`/accounting/dashboard${buildQs({ view })}`),
+    queryKey: ['accounting', 'dashboard', source, view],
+    queryFn: () => getData<FinanceDashboardData>(`${path}${buildQs({ view })}`),
     staleTime: 60_000,
   });
 }

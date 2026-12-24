@@ -20,6 +20,7 @@ import { useFinanceSummary } from '@/hooks/useFinanceSummary';
 import { formatCurrency } from '@/lib/utils';
 import { DataCutoffToggle } from '@/components/ceo/DataCutoffToggle';
 import { CeoOverviewSection } from '@/components/ceo/CeoOverviewSection';
+import { PeriodDashboard } from '@/components/finance/dashboard/PeriodDashboard';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -318,6 +319,11 @@ export default function CeoDashboardPage() {
             </div>
           </SectionCard>
         )}
+
+        {/* Finance dashboard — seven period views, from the ledger */}
+        <ErrorBoundary section="Finance dashboard">
+          <PeriodDashboard source="ceo" />
+        </ErrorBoundary>
 
         {/* Integrated overview — finance ledger, payroll and CRM for a period */}
         <ErrorBoundary section="Integrated overview">

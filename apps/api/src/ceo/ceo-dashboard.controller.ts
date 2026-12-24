@@ -4,6 +4,8 @@ import { CeoOverviewService, CeoPeriod } from './ceo-overview.service';
 import { CacheService } from '../cache/cache.service';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
 import { CacheKeys, CacheTTL } from '../common/cache-keys';
+import { DashboardService } from '../accounting/dashboard.service';
+import { DashboardQueryDto } from '../accounting/dto/accounting.dto';
 
 @Controller('ceo')
 export class CeoDashboardController {
@@ -11,7 +13,16 @@ export class CeoDashboardController {
     private readonly ceoDashboardService: CeoDashboardService,
     private readonly cacheService: CacheService,
     private readonly ceoOverviewService: CeoOverviewService,
+    private readonly financeDashboard: DashboardService,
   ) {}
+
+  /** The finance dashboard (seven period views), for CEO-dashboard users. */
+  @Get('finance-dashboard')
+  @RequirePermission('ceo.dashboard', 'read')
+  async getFinanceDashboard(@Query() q: DashboardQueryDto) {
+    const data = await this.financeDashboard.get(q.view ?? 'this_month');
+    return { data, message: 'OK', statusCode: 200 };
+  }
 
   /**
    * Integrated CEO overview: finance (from the central ledger), sales / CRM,

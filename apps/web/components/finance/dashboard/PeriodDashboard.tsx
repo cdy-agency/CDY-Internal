@@ -605,9 +605,9 @@ function OverallLayout({ d }: { d: FinanceDashboardData }): JSX.Element {
 
 // ─── Page section ───────────────────────────────────────────────────
 
-export function PeriodDashboard(): JSX.Element {
+export function PeriodDashboard({ source = 'finance' }: { source?: 'finance' | 'ceo' }): JSX.Element {
   const [view, setView] = useState<DashboardView>('this_month');
-  const { data, isLoading, isError, refetch, isFetching } = useFinanceDashboard(view);
+  const { data, isLoading, isError, refetch, isFetching } = useFinanceDashboard(view, source);
 
   return (
     <div className="space-y-6">

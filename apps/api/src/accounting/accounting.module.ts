@@ -29,6 +29,6 @@ import { VatService } from './vat.service';
     MoneyFlowsService,
     DashboardService,
   ],
-  exports: [LedgerSyncService, LedgerQueryService, AccountingReportsService, AssetsService, VatService],
+  exports: [LedgerSyncService, LedgerQueryService, AccountingReportsService, AssetsService, VatService, DashboardService],
 })
 export class AccountingModule {}
