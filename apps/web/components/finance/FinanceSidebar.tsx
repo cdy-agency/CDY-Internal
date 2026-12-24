@@ -28,6 +28,7 @@ import {
   ReceiptText,
   BookOpenText,
   HandCoins,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
@@ -61,6 +62,7 @@ const navItems: NavItem[] = [
   { label: 'Reserve Fund', href: '/finance/reserve', icon: Landmark, feature: 'finance.reserve' },
   { label: 'Assets', href: '/finance/assets', icon: Package, feature: 'finance.expenses' },
   { label: 'Reports', href: '/finance/reports', icon: BarChart3, feature: 'finance.reports' },
+  { label: 'Money In & Out', href: '/finance/reports/money-flow', icon: ArrowLeftRight, feature: 'finance.reports' },
   {
     label: 'General Ledger',
     href: '/finance/reports/journal',

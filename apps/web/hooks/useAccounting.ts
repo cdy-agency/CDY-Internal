@@ -773,3 +773,39 @@ export async function downloadVatCsv(
   link.remove();
   window.URL.revokeObjectURL(url);
 }
+
+// ─── Money in / out (every payment through cash, bank, mobile money) ──
+
+export type MoneyFlowDirection = 'out' | 'in';
+
+export interface MoneyFlowRow {
+  id: string;
+  date: string;
+  direction: MoneyFlowDirection;
+  party: string;
+  note: string;
+  category: string;
+  group: 'costs' | 'loans' | 'savings' | 'business' | 'reserve' | 'other';
+  type: string;
+  accountCode: string;
+  accountName: string;
+  accountRecorded: boolean;
+  amount: number;
+  sourceType: string;
+  sourceId: string;
+}
+
+export interface MoneyFlows {
+  from: string;
+  to: string;
+  totals: { out: number; in: number; net: number };
+  rows: MoneyFlowRow[];
+}
+
+export function useMoneyFlows(params: { from?: string; to?: string }) {
+  return useQuery({
+    queryKey: ['accounting', 'money-flows', params],
+    queryFn: () => getData<MoneyFlows>(`/accounting/money-flows${buildQs(params)}`),
+    staleTime: 60_000,
+  });
+}

@@ -6,6 +6,7 @@ import { CashFlowForecastService } from './cash-flow-forecast.service';
 import { LedgerQueryService } from './ledger-query.service';
 import { LedgerSyncService } from './ledger-sync.service';
 import { ManualJournalsService } from './manual-journals.service';
+import { MoneyFlowsService } from './money-flows.service';
 import { VatService } from './vat.service';
 
 /**
@@ -24,6 +25,7 @@ import { VatService } from './vat.service';
     VatService,
     AssetsService,
     ManualJournalsService,
+    MoneyFlowsService,
   ],
   exports: [LedgerSyncService, LedgerQueryService, AccountingReportsService, AssetsService, VatService],
 })

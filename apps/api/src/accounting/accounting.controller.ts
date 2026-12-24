@@ -32,6 +32,7 @@ import { CreateFixedAssetDto, DisposeFixedAssetDto, UpdateFixedAssetDto } from '
 import { LedgerQueryService } from './ledger-query.service';
 import { LedgerSyncService } from './ledger-sync.service';
 import { ManualJournalsService } from './manual-journals.service';
+import { MoneyFlowsService } from './money-flows.service';
 import { VatService } from './vat.service';
 
 const ok = <T>(data: T, message = 'OK') => ({ data, message, statusCode: HttpStatus.OK });
@@ -48,6 +49,7 @@ export class AccountingController {
     private readonly journals: ManualJournalsService,
     private readonly vat: VatService,
     private readonly assets: AssetsService,
+    private readonly moneyFlows: MoneyFlowsService,
   ) {}
 
   // ─── Accounting reports ───────────────────────────────────────
@@ -92,6 +94,13 @@ export class AccountingController {
   @ApiOperation({ summary: 'Finance dashboard key figures for a period' })
   async overview(@Query() q: DateRangeDto) {
     return ok(await this.reports.financeOverview(q.from, q.to));
+  }
+
+  @Get('money-flows')
+  @RequirePermission('finance.reports', 'read')
+  @ApiOperation({ summary: 'Every payment in and out of company cash, bank and mobile money (one row per payment)' })
+  async moneyFlowList(@Query() q: DateRangeDto) {
+    return ok(await this.moneyFlows.list(q.from, q.to));
   }
 
   @Get('trial-balance')
