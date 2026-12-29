@@ -77,7 +77,7 @@ function setup() {
       rows: allFlows.filter((f) => f.date.slice(0, 10) >= from && f.date.slice(0, 10) <= to),
     })),
   } as unknown as MoneyFlowsService;
-  return { service: new DashboardService(prisma, ledger, moneyFlows), periodRows };
+  return { service: new DashboardService(prisma, ledger, moneyFlows), periodRows, ledger };
 }
 
 describe('DashboardService', () => {
@@ -133,6 +133,29 @@ describe('DashboardService', () => {
       ['Q3 2026', 11_650_002],
       ['Q4 2026', 12_272_004],
     ]);
+  });
+
+  it('lists each money account, operating first, the unassigned one last, reserve apart', async () => {
+    const { service, ledger } = setup();
+    const acc = (code: string, name: string, subtype: string, balance: number) => ({
+      id: code, code, name, type: LedgerAccountType.ASSET, subtype,
+      debit: Math.max(balance, 0) + 1, credit: Math.max(-balance, 0) + 1, balance,
+    });
+    jest.spyOn(ledger, 'accountBalances').mockResolvedValue([
+      acc('1010', 'Bank & mobile money (unassigned)', SUBTYPE.BANK, -1_551_000),
+      acc('1000', 'Cash on hand', SUBTYPE.CASH, 369_000),
+      acc('BANK:x', 'CDY MARKETING COMPANY LTD (bank)', SUBTYPE.BANK, 559_700),
+      acc('RSV:cdy-reserve', 'Reserve — CDY Company Reserve', SUBTYPE.RESERVE, 0),
+      { ...acc('BANK:idle', 'Unused account', SUBTYPE.BANK, 0), debit: 0, credit: 0 },
+    ]);
+    const d = await service.get('this_month', NOW);
+    expect(d.balances.accounts.map((a) => [a.code, a.kind, a.unassigned, a.balance])).toEqual([
+      ['BANK:x', 'operating', false, 559_700],
+      ['1000', 'operating', false, 369_000],
+      ['1010', 'operating', true, -1_551_000],
+      ['RSV:cdy-reserve', 'reserve', false, 0],
+    ]);
+    expect(d.balances.cashNow).toBe(-622_300);
   });
 
   it('this quarter compares Q4 with Q3', async () => {

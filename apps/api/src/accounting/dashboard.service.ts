@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { LedgerAccountType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { ALL_CASH_SUBTYPES, SUBTYPE } from './chart-of-accounts';
+import { ACC, ALL_CASH_SUBTYPES, SUBTYPE } from './chart-of-accounts';
 import { Granularity, LedgerQueryService } from './ledger-query.service';
 import { MoneyFlowRow, MoneyFlowsService } from './money-flows.service';
 
@@ -53,6 +53,16 @@ export interface Amount {
   amount: number;
 }
 
+/** One company money account (bank, mobile money, cash, reserve) and its balance in the books. */
+export interface DashboardAccount {
+  code: string;
+  name: string;
+  kind: 'operating' | 'reserve';
+  /** The catch-all for payments recorded without saying which account. */
+  unassigned: boolean;
+  balance: number;
+}
+
 export interface DashboardAlert {
   title: string;
   text: string;
@@ -82,6 +92,8 @@ export interface FinanceDashboard {
     overdueAmount: number;
     payables: number;
     loans: number;
+    /** Every money account with activity, operating ones first. */
+    accounts: DashboardAccount[];
   };
   costsByCategory: Amount[];
   revenueByClient: Amount[];
@@ -336,7 +348,18 @@ export class DashboardService {
         AND COALESCE(i."sentAt", i."createdAt") >= ${booksStart}
         AND i.total - COALESCE(p.paid, 0) > 0.005
     `;
+    const accounts: DashboardAccount[] = b
+      .filter((a) => ALL_CASH_SUBTYPES.includes(a.subtype) && (a.debit !== 0 || a.credit !== 0))
+      .map((a) => ({
+        code: a.code,
+        name: a.name,
+        kind: a.subtype === SUBTYPE.RESERVE ? ('reserve' as const) : ('operating' as const),
+        unassigned: a.code === ACC.BANK_UNASSIGNED,
+        balance: a.balance,
+      }))
+      .sort((x, y) => (x.kind === y.kind ? Number(x.unassigned) - Number(y.unassigned) || y.balance - x.balance : x.kind === 'operating' ? -1 : 1));
     return {
+      accounts,
       cashNow: r2(cashAndBank - reserve),
       reserve,
       receivables: sum((a) => a.subtype === SUBTYPE.RECEIVABLE),

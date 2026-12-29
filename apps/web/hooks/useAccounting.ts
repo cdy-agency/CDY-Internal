@@ -880,6 +880,13 @@ export interface FinanceDashboardData {
     overdueAmount: number;
     payables: number;
     loans: number;
+    accounts: {
+      code: string;
+      name: string;
+      kind: 'operating' | 'reserve';
+      unassigned: boolean;
+      balance: number;
+    }[];
   };
   costsByCategory: DashboardAmount[];
   revenueByClient: DashboardAmount[];

@@ -359,6 +359,92 @@ function BalanceCards({ d }: { d: FinanceDashboardData }): JSX.Element {
   );
 }
 
+function AccountsTable({ d }: { d: FinanceDashboardData }): JSX.Element {
+  const accounts = d.balances.accounts ?? [];
+  const operating = accounts.filter((a) => a.kind === 'operating');
+  const reserve = accounts.filter((a) => a.kind === 'reserve');
+  const sum = (xs: typeof accounts) => xs.reduce((s, a) => s + a.balance, 0);
+  const unassigned = operating.find((a) => a.unassigned);
+  const cell = 'border-b border-cdy-navy-border/50 px-4 py-2.5';
+  const num = (n: number) => `${cell} text-right font-mono ${n < 0 ? 'text-orange-300' : 'text-cdy-white'}`;
+  const row = (a: (typeof accounts)[number]) => (
+    <tr key={a.code}>
+      <th scope="row" className={`${cell} text-left font-normal text-cdy-white`}>
+        {a.unassigned ? 'Account not recorded' : a.name}
+        {a.unassigned && (
+          <span className="block text-xs text-cdy-muted">Payments and receipts entered without saying which account</span>
+        )}
+      </th>
+      <td className={num(a.balance)}>{money(a.balance)}</td>
+    </tr>
+  );
+  const sub = (label: string, n: number) => (
+    <tr>
+      <th scope="row" className="border-b border-cdy-navy-border bg-cdy-navy px-4 py-2.5 text-left font-semibold text-cdy-white">
+        {label}
+      </th>
+      <td className={`border-b border-cdy-navy-border bg-cdy-navy px-4 py-2.5 text-right font-mono font-semibold ${n < 0 ? 'text-orange-300' : 'text-cdy-white'}`}>
+        {money(n)}
+      </td>
+    </tr>
+  );
+  return (
+    <Section title="Account balances" hint="what the books say is in each account today">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="overflow-x-auto rounded-xl border border-cdy-navy-border">
+          <table className="w-full border-separate border-spacing-0 bg-cdy-navy-light text-sm">
+            <thead>
+              <tr>
+                <th scope="col" className="w-[68%] border-b border-cdy-navy-border bg-cdy-navy px-4 py-2 text-left text-xs font-semibold text-cdy-muted">
+                  Account
+                </th>
+                <th scope="col" className="w-[32%] border-b border-cdy-navy-border bg-cdy-navy px-4 py-2 text-right text-xs font-semibold text-cdy-muted">
+                  Balance (RWF)
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {operating.map(row)}
+              {sub('Operating accounts total', sum(operating))}
+              {reserve.map(row)}
+              {reserve.length === 0 && (
+                <tr>
+                  <th scope="row" className={`${cell} text-left font-normal text-cdy-white`}>Reserve</th>
+                  <td className={num(0)}>{money(0)}</td>
+                </tr>
+              )}
+            </tbody>
+            <tfoot>{sub('All company money', sum(accounts))}</tfoot>
+          </table>
+        </div>
+        <div className="space-y-2 rounded-xl border border-cdy-navy-border bg-cdy-navy-light p-4 text-xs leading-relaxed text-cdy-muted">
+          <p className="text-sm font-semibold text-cdy-white">How to read this</p>
+          <p>
+            Each balance is money recorded in minus money recorded out of that account, since the books started on{' '}
+            {new Date(d.booksStart).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.
+          </p>
+          <p>
+            Operating accounts are the money the business can spend. The reserve is money put aside; it is not counted
+            in Cash now.
+          </p>
+          {unassigned && unassigned.balance !== 0 && (
+            <p className="text-orange-300">
+              {money(unassigned.balance)} sits in “Account not recorded”. Until those payments are given their real
+              account, the bank and cash lines above are not the real balances.
+            </p>
+          )}
+          {sum(operating) < 0 && (
+            <p className="text-orange-300">
+              A negative total usually means the opening balances (what each account held when the books started)
+              were never entered. Enter them in Finance → Settings → Accounts.
+            </p>
+          )}
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 function PeriodTable({ d }: { d: FinanceDashboardData }): JSX.Element {
   const t = d.current;
   const cols = ['Period', 'Revenue', 'Bad debts', 'Running costs', 'Net income', 'Margin', 'Cash in', 'of which loans', 'Cash out', 'Net cash'];
@@ -522,6 +608,7 @@ function SingleLayout({ d }: { d: FinanceDashboardData }): JSX.Element {
       <ProfitCards d={d} compare />
       <CashCards d={d} compare />
       <BalanceCards d={d} />
+      <AccountsTable d={d} />
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
         <Trend periods={d.periods} unit={unit} title={d.view === 'this_year' ? 'Month by month this year' : `Last ${d.periods.length} ${unit}s`} />
         <Bars
@@ -552,6 +639,7 @@ function SeriesLayout({ d }: { d: FinanceDashboardData }): JSX.Element {
       <Section title={`One row per ${unit}`} hint="all amounts RWF">
         <PeriodTable d={d} />
       </Section>
+      <AccountsTable d={d} />
       <Attention alerts={d.alerts} />
     </>
   );
@@ -563,6 +651,7 @@ function OverallLayout({ d }: { d: FinanceDashboardData }): JSX.Element {
       <ProfitCards d={d} compare={false} />
       <CashCards d={d} compare={false} />
       <BalanceCards d={d} />
+      <AccountsTable d={d} />
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <MoneyTable
           title="Money in since the books start"
