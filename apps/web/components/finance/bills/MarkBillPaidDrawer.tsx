@@ -134,8 +134,12 @@ export function MarkBillPaidDrawer({
                 <Info className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
                   {formatCurrency(Number.isFinite(amountNum) ? amountNum : 0, bill.currency)} will be recorded as paid to{' '}
-                  {bill.vendorName}. It reduces what we owe them
-                  {isAsset ? ' for the asset (it is not a running cost)' : ''}.
+                  {bill.vendorName}.{' '}
+                  {isAsset
+                    ? 'It reduces what we owe them for the asset (it is not a running cost).'
+                    : b.costWhenPaid
+                      ? 'It is counted as a running cost on the payment date.'
+                      : 'It reduces what we owe them.'}
                   {b.amountPaid !== undefined && (
                     <span className="mt-1 block text-xs text-blue-200/80">
                       Price {formatCurrency(bill.amount, bill.currency)} · paid so far{' '}

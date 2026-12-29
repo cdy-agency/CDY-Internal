@@ -293,7 +293,7 @@ export default function BillsPage(): JSX.Element {
                           <p className="mt-2 text-xs text-cdy-muted">
                             {b.asset
                               ? 'The full price is in the asset register from the purchase date. Payments only reduce what we owe the supplier; profit sees only the monthly depreciation.'
-                              : 'The full cost counts on the purchase date. Payments only reduce what we owe the supplier.'}
+                              : 'Each instalment is counted as a running cost on the day it is paid. Nothing is counted before it is paid.'}
                           </p>
                         </td>
                       </tr>

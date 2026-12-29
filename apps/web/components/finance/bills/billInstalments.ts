@@ -17,6 +17,8 @@ export interface BillPaymentFields {
   amountPaid?: number;
   balance?: number;
   isInstalmentPurchase?: boolean;
+  /** Each instalment is a running cost on the day it is paid. */
+  costWhenPaid?: boolean;
   instalments?: BillInstalmentView[];
   nextInstalment?: BillInstalmentView | null;
   asset?: { id: string; name: string; category: string } | null;

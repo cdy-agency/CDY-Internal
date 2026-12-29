@@ -66,6 +66,8 @@ export interface OpenBill {
   /** What is still owed, by due date (one line per unpaid instalment). */
   due: Array<{ dueDate: Date; amount: number; instalmentNumber: number | null }>;
   createdAt: Date;
+  /** Instalments counted as a running cost when paid: not a debt in the books. */
+  costWhenPaid: boolean;
 }
 
 /**
@@ -79,7 +81,7 @@ export async function openBillBalances(
 ): Promise<OpenBill[]> {
   const bills = await prisma.bill.findMany({
     where: { deletedAt: null, status: { in: OPEN_BILL_STATUSES }, ...(opts.where ?? {}) },
-    include: { schedule: true },
+    include: { schedule: true, asset: { select: { deletedAt: true } } },
   });
   if (!bills.length) return [];
   const rows = await prisma.expense.groupBy({
@@ -114,6 +116,7 @@ export async function openBillBalances(
         dueDate: due[0]?.dueDate ?? b.dueDate,
         due,
         createdAt: b.createdAt,
+        costWhenPaid: b.schedule.length > 0 && !(b.asset && !b.asset.deletedAt),
       };
     })
     .filter((b) => b.balance > 0.005);

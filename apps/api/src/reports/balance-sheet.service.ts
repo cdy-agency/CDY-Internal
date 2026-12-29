@@ -85,7 +85,8 @@ export class BalanceSheetService {
       where: { createdAt: { lte: endOfDay } },
       paidAsOf: endOfDay,
     });
-    const accountsPayable = openBills.reduce((s, b) => s + b.balance, 0);
+    // Instalments counted as a cost when paid are not a debt in the books.
+    const accountsPayable = openBills.filter((b) => !b.costWhenPaid).reduce((s, b) => s + b.balance, 0);
 
     const manualLiabilities = await this.prisma.balanceSheetEntry.findMany({
       where: {

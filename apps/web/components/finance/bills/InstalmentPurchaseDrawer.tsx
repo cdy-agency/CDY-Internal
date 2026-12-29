@@ -12,11 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatCurrency } from '@/lib/utils';
 import { PaymentMethod } from '@cdy/shared';
-import {
-  ASSET_CATEGORIES,
-  DEPRECIATION_METHODS,
-  FINANCE_CATEGORIES,
-} from '@/components/finance/expenses/ExpenseCategoryBadge';
+import { FINANCE_CATEGORIES } from '@/components/finance/expenses/ExpenseCategoryBadge';
 import { CompanyAccountSelect } from '@/components/finance/accounts/CompanyAccountSelect';
 import { buildSchedule } from './billInstalments';
 
@@ -47,9 +43,9 @@ const num = (s: string): number => {
 };
 
 /**
- * Record equipment (or anything else) bought from a supplier and paid in
- * instalments. The full price is owed from the purchase date; equipment goes
- * to the asset register at its full price. Each payment only reduces the debt.
+ * Record a purchase (equipment or a service) paid to the supplier in
+ * instalments. Each instalment is counted as a running cost on the day it is
+ * paid, like any other expense; the schedule says what is still to pay and when.
  */
 export function InstalmentPurchaseDrawer({
   open,
@@ -63,12 +59,6 @@ export function InstalmentPurchaseDrawer({
 
   const [vendorName, setVendorName] = useState('');
   const [category, setCategory] = useState('');
-  const [isAsset, setIsAsset] = useState(true);
-  const [assetName, setAssetName] = useState('');
-  const [assetCategory, setAssetCategory] = useState(ASSET_CATEGORIES[0].value);
-  const [usefulLifeMonths, setUsefulLifeMonths] = useState('36');
-  const [depreciationMethod, setDepreciationMethod] = useState(DEPRECIATION_METHODS[0].value);
-  const [salvageValue, setSalvageValue] = useState('');
   const [price, setPrice] = useState('');
   const [vatAmount, setVatAmount] = useState('');
   const [vatEligible, setVatEligible] = useState(false);
@@ -88,12 +78,6 @@ export function InstalmentPurchaseDrawer({
     if (!open) return;
     setVendorName('');
     setCategory('');
-    setIsAsset(true);
-    setAssetName('');
-    setAssetCategory(ASSET_CATEGORIES[0].value);
-    setUsefulLifeMonths('36');
-    setDepreciationMethod(DEPRECIATION_METHODS[0].value);
-    setSalvageValue('');
     setPrice('');
     setVatAmount('');
     setVatEligible(false);
@@ -138,11 +122,7 @@ export function InstalmentPurchaseDrawer({
 
   const scheduled = useMemo(() => rows.reduce((s, r) => s + num(r.amount), 0), [rows]);
   const diff = Math.round((total - scheduled) * 100) / 100;
-  const recoverableVat = vatEligible ? Math.min(num(vatAmount), total) : 0;
-  const assetValue = total - recoverableVat;
-  const life = Math.max(1, Math.floor(num(usefulLifeMonths)));
-  const monthlyDep =
-    depreciationMethod === 'STRAIGHT_LINE' ? Math.max(0, assetValue - num(salvageValue)) / life : null;
+  const upcoming = rows.slice(depositNum > 0 ? 1 : 0);
 
   if (!open) return null;
 
@@ -155,25 +135,16 @@ export function InstalmentPurchaseDrawer({
     }
     if (depositNum > total) return void toast.error('The deposit cannot be more than the price');
     if (num(vatAmount) > total) return void toast.error('VAT cannot be more than the price');
-    if (isAsset && !assetName.trim()) return void toast.error('Give the asset a name');
+    if (!category) return void toast.error('Choose a category');
     setSaving(true);
     try {
       await api.post('/bills/instalment-purchase', {
         vendorName: vendorName.trim(),
-        category: category || (isAsset ? 'EQUIPMENT' : 'OTHER'),
+        category,
         amount: total,
         currency: 'RWF',
         purchaseDate,
         instalments: rows.map((r) => ({ amount: num(r.amount), dueDate: r.dueDate })),
-        ...(isAsset && {
-          asset: {
-            name: assetName.trim(),
-            category: assetCategory,
-            usefulLifeMonths: life,
-            depreciationMethod,
-            ...(num(salvageValue) > 0 && { salvageValue: num(salvageValue) }),
-          },
-        }),
         ...(depositNum > 0 && {
           paidNow: {
             amount: depositNum,
@@ -188,7 +159,7 @@ export function InstalmentPurchaseDrawer({
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         notes: notes.trim() || undefined,
       });
-      toast.success(isAsset ? 'Purchase recorded and added to the asset register' : 'Purchase recorded');
+      toast.success(depositNum > 0 ? 'Purchase recorded and deposit paid' : 'Purchase recorded');
       for (const key of [['bills'], ['finance'], ['accounting'], ['expenses'], ['assets']]) {
         await queryClient.invalidateQueries({ queryKey: key });
       }
@@ -209,7 +180,7 @@ export function InstalmentPurchaseDrawer({
         <div className="flex items-center justify-between border-b border-cdy-navy-border px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-cdy-white">Buy on instalments</h2>
-            <p className="text-sm text-cdy-muted">A purchase paid to the supplier in several payments</p>
+            <p className="text-sm text-cdy-muted">Each instalment counts as a cost on the day it is paid</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-md p-1 text-cdy-muted hover:text-cdy-white" aria-label="Close">
             <X className="h-5 w-5" />
@@ -226,63 +197,19 @@ export function InstalmentPurchaseDrawer({
               <div className="space-y-2">
                 <Label htmlFor="ip-date">Purchase date</Label>
                 <Input id="ip-date" type="date" value={purchaseDate} max={today()} onChange={(e) => setPurchaseDate(e.target.value)} required />
-                <p className="text-xs text-cdy-muted">The day you received it. The debt starts here.</p>
+                <p className="text-xs text-cdy-muted">The day you agreed the purchase or received it.</p>
               </div>
             </div>
 
-            <label className="flex items-start gap-2 rounded-lg border border-cdy-navy-border p-3 text-sm text-cdy-white">
-              <input type="checkbox" className="mt-0.5" checked={isAsset} onChange={(e) => setIsAsset(e.target.checked)} />
-              <span>
-                This is equipment or another company asset
-                <span className="block text-xs text-cdy-muted">
-                  It goes to the asset register at its full price and its cost is spread over its useful life. Untick
-                  for a service or other cost paid in parts: then it counts as a running cost on the purchase date.
-                </span>
-              </span>
-            </label>
-
-            {isAsset ? (
-              <div className="grid grid-cols-1 gap-4 rounded-lg border border-cdy-navy-border p-4 sm:grid-cols-2">
-                <div className="space-y-2 sm:col-span-2">
-                  <Label htmlFor="ip-asset-name">Asset name</Label>
-                  <Input id="ip-asset-name" value={assetName} onChange={(e) => setAssetName(e.target.value)} placeholder="e.g. Printing machine" required />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ip-asset-cat">Asset category</Label>
-                  <select id="ip-asset-cat" value={assetCategory} onChange={(e) => setAssetCategory(e.target.value)} className={SELECT_CLASS}>
-                    {ASSET_CATEGORIES.map((c) => (
-                      <option key={c.value} value={c.value}>{c.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ip-life">Useful life (months)</Label>
-                  <Input id="ip-life" type="number" min="1" max="600" value={usefulLifeMonths} onChange={(e) => setUsefulLifeMonths(e.target.value)} required />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ip-method">Depreciation</Label>
-                  <select id="ip-method" value={depreciationMethod} onChange={(e) => setDepreciationMethod(e.target.value)} className={SELECT_CLASS}>
-                    {DEPRECIATION_METHODS.map((m) => (
-                      <option key={m.value} value={m.value}>{m.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ip-salvage">Value left at the end (optional)</Label>
-                  <Input id="ip-salvage" type="number" min="0" value={salvageValue} onChange={(e) => setSalvageValue(e.target.value)} placeholder="0" />
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <Label htmlFor="ip-category">Category</Label>
-                <select id="ip-category" value={category} onChange={(e) => setCategory(e.target.value)} className={SELECT_CLASS} required>
-                  <option value="">— Select category —</option>
-                  {FINANCE_CATEGORIES.map((c) => (
-                    <option key={c.value} value={c.value}>{c.label}</option>
-                  ))}
-                </select>
-              </div>
-            )}
+            <div className="space-y-2">
+              <Label htmlFor="ip-category">Category</Label>
+              <select id="ip-category" value={category} onChange={(e) => setCategory(e.target.value)} className={SELECT_CLASS} required>
+                <option value="">— Select category —</option>
+                {FINANCE_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>{c.label}</option>
+                ))}
+              </select>
+            </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-2">
@@ -424,23 +351,19 @@ export function InstalmentPurchaseDrawer({
                 <div className="flex gap-2">
                   <Info className="mt-0.5 h-4 w-4 shrink-0" />
                   <ul className="list-disc space-y-1 pl-4">
-                    {isAsset ? (
+                    <li>
+                      Each instalment is counted as a running cost on the day it is paid, like any other expense.
+                      Nothing is counted before it is paid.
+                    </li>
+                    {depositNum > 0 && (
                       <li>
-                        Asset register: <strong>+{formatCurrency(assetValue)}</strong> on {purchaseDate}.
-                      </li>
-                    ) : (
-                      <li>
-                        Running cost: <strong>{formatCurrency(total - recoverableVat)}</strong> on {purchaseDate}.
+                        Deposit: <strong>{formatCurrency(depositNum)}</strong> counted on {purchaseDate}.
                       </li>
                     )}
-                    <li>
-                      Owed to the supplier after the deposit: <strong>{formatCurrency(Math.max(0, total - depositNum))}</strong>,
-                      shown under &ldquo;We owe suppliers&rdquo;.
-                    </li>
-                    <li>Each payment only reduces that debt. It is not counted as a cost again.</li>
-                    {isAsset && monthlyDep !== null && (
+                    {upcoming.length > 0 && (
                       <li>
-                        Profit is reduced by depreciation of about <strong>{formatCurrency(Math.round(monthlyDep))}</strong> a month for {life} months.
+                        Still to pay: <strong>{formatCurrency(Math.max(0, total - depositNum))}</strong> in {upcoming.length}{' '}
+                        instalment{upcoming.length === 1 ? '' : 's'}, from {upcoming[0].dueDate}. The Bills page and the dashboard remind you when each is due.
                       </li>
                     )}
                   </ul>

@@ -313,6 +313,15 @@ export class BillsService {
     const status = this.statusFor(Number(bill.amount), paidAfter);
     const nextDue = allocateInstalments(bill.schedule, paidAfter, paidAt).find((i) => i.remaining > 0);
     const isAsset = Boolean(bill.asset && !bill.asset.deletedAt);
+    // Instalments counted as a running cost when paid: the payment is an
+    // ordinary expense in the bill's category, carrying its share of the VAT.
+    const costWhenPaid = bill.schedule.length > 0 && !isAsset;
+    const billVat = Number(bill.vatAmount ?? 0);
+    const vatShare = costWhenPaid && billVat > 0 ? r2((billVat * amount) / Number(bill.amount)) : 0;
+    const expenseCategory =
+      costWhenPaid && (Object.values(ExpenseCategory) as string[]).includes(bill.category)
+        ? (bill.category as ExpenseCategory)
+        : ExpenseCategory.SUPPLIER;
     const payNo = bill.schedule.length
       ? ` (instalment payment, ${paidAfter.toLocaleString()} of ${Number(bill.amount).toLocaleString()} paid)`
       : status === BillStatus.PARTIALLY_PAID
@@ -324,7 +333,12 @@ export class BillsService {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         data: {
           vendorName: bill.vendorName,
-          category: ExpenseCategory.SUPPLIER,
+          category: expenseCategory,
+          ...(vatShare > 0 && {
+            inputVatAmount: vatShare,
+            inputVatEligible: bill.vatEligible,
+            supplierInvoiceNumber: bill.supplierInvoiceNumber,
+          }),
           // Paying for equipment bought on credit is shown with the asset
           // purchases, not with running costs.
           classification: isAsset
@@ -442,6 +456,8 @@ export class BillsService {
       amountPaid,
       balance,
       isInstalmentPurchase: instalments.length > 0,
+      /** Each instalment is a running cost on the day it is paid (nothing is owed in the books). */
+      costWhenPaid: instalments.length > 0 && !asset,
       instalments,
       nextInstalment: next ?? null,
       asset: asset ? { id: asset.id, name: asset.name, category: asset.category } : null,

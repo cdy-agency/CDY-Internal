@@ -333,6 +333,7 @@ export class LedgerSyncService implements OnApplicationBootstrap {
           createdAt: true,
           billDate: true,
           asset: { select: { category: true, deletedAt: true } },
+          _count: { select: { schedule: true } },
         },
       }),
       tx.payrollRun.findMany({
@@ -454,10 +455,14 @@ export class LedgerSyncService implements OnApplicationBootstrap {
         ...e,
         assetCategory: e.asset && !e.asset.deletedAt ? e.asset.category : null,
       })),
-      bills: bills.map(({ asset, ...b }) => ({
-        ...b,
-        assetCategory: asset && !asset.deletedAt ? asset.category : null,
-      })),
+      bills: bills.map(({ asset, _count, ...b }) => {
+        const liveAsset = asset && !asset.deletedAt ? asset : null;
+        return {
+          ...b,
+          assetCategory: liveAsset ? liveAsset.category : null,
+          costWhenPaid: _count.schedule > 0 && !liveAsset,
+        };
+      }),
       payrollRuns,
       advances,
       // Nested relations are not soft-delete filtered — guard explicitly.

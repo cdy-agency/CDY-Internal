@@ -361,6 +361,28 @@ describe('projectLedger', () => {
     expect(entries.some((e) => e.sourceKey === 'FIXED_ASSET:fa1')).toBe(false);
   });
 
+  it('counts each instalment of a purchase as a running cost on the day it is paid', () => {
+    const input = emptyInput(d('2026-06-30'));
+    // 3,000,000 in 3 instalments, 2 paid; recorded on 10 Apr.
+    input.bills.push({
+      id: 'b1', vendorName: 'Machine supplier', category: 'SUPPLIER', amount: 3000000, vatAmount: 0, vatEligible: false,
+      status: 'PARTIALLY_PAID', paidAt: null, createdAt: d('2026-04-10'), billDate: d('2026-04-10'), costWhenPaid: true,
+    });
+    const pay = (id: string, date: string) => ({
+      ...baseExpense, id, vendorName: 'Machine supplier', category: 'SUPPLIER' as never,
+      amount: 1000000, billId: 'b1', accountId: 'bank1', notes: 'Bill payment: SUPPLIER (instalment payment)', date: d(date),
+    });
+    input.expenses.push(pay('e1', '2026-04-10'), pay('e2', '2026-06-10'));
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(entries.some((e) => e.sourceKey === 'BILL:b1')).toBe(false);
+    expect(bal(ACC.AP)).toBe(0); // nothing owed in the books
+    expect(expenseTotal(entries)).toBe(2000000); // only what was paid
+    expect(bal('BANK:bank1')).toBe(-2000000);
+    expect(entries.find((e) => e.sourceKey === 'EXPENSE:e2')?.date).toEqual(d('2026-06-10'));
+  });
+
   it('settles only the unpaid rest of a paid bill whose linked payments do not cover it', () => {
     const input = emptyInput();
     input.bills.push({ id: 'b1', vendorName: 'Printer', category: 'OFFICE', amount: 100000, vatAmount: 0, vatEligible: false, status: 'PAID', paidAt: d('2026-05-20'), createdAt: d('2026-05-01') });

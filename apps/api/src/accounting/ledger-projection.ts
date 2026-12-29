@@ -160,6 +160,11 @@ export interface ProjectionInput {
     billDate?: Date | null;
     /** Set when the bill buys a fixed asset on credit (instalment purchase). */
     assetCategory?: AssetCategory | null;
+    /**
+     * Paid in instalments, each counted as a running cost on the day it is
+     * paid: the bill posts nothing and its payments are ordinary expenses.
+     */
+    costWhenPaid?: boolean;
   }>;
   payrollRuns: Array<{
     id: string;
@@ -626,18 +631,26 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
   }
 
   // 6. Supplier bills: cost (or input VAT) recognised against accounts payable.
-  const billIds = new Set(input.bills.map((b) => b.id));
+  // Instalment bills counted when paid post nothing themselves: their
+  // payments go through as ordinary expenses (section 7).
+  const costWhenPaidBills = new Set(input.bills.filter((b) => b.costWhenPaid).map((b) => b.id));
+  const apBills = input.bills.filter((b) => !costWhenPaidBills.has(b.id));
+  const billIds = new Set(apBills.map((b) => b.id));
   const billKindById = new Map(
-    input.bills.map((b) => [b.id, billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`)] as const),
+    apBills.map((b) => [b.id, billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`)] as const),
   );
   // A bill paid for equipment: when its payment expense is marked "asset
   // purchase", the bill is capitalised instead of expensed.
-  const inferredBill = inferBillPayments(input.expenses, input.bills, billIds);
+  const inferredBill = inferBillPayments(
+    input.expenses.filter((e) => !(e.billId && costWhenPaidBills.has(e.billId))),
+    apBills,
+    billIds,
+  );
   const linkedBillId = (e: (typeof input.expenses)[number]): string | undefined =>
     e.billId && billIds.has(e.billId) ? e.billId : inferredBill.get(e.id);
   const billAssetAccount = new Map<string, string>();
   // Equipment bought on credit (instalments): the bill itself is the asset.
-  for (const b of input.bills) {
+  for (const b of apBills) {
     if (b.assetCategory) billAssetAccount.set(b.id, FIXED_ASSET_ACCOUNT[b.assetCategory]);
   }
   for (const e of input.expenses) {
@@ -653,7 +666,7 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     const id = linkedBillId(e);
     if (id) paidByExpense.set(id, (paidByExpense.get(id) ?? 0) + num(e.amount));
   }
-  for (const b of input.bills) {
+  for (const b of apBills) {
     // Tax remittances also create a PAID bill for the bills list; the ledger
     // posts them once, from the TaxPayment record (Dr VAT payable / Cr cash).
     if (b.category === 'TAX_REMITTANCE') continue;

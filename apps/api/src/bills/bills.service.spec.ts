@@ -156,6 +156,31 @@ describe('BillsService instalment purchases', () => {
     ).rejects.toThrow('already paid');
   });
 
+  it('without an asset: each instalment is an expense in the bill category with its share of VAT', async () => {
+    const { service, expenses, assets } = setup();
+    const out = await service.createInstalmentPurchase(
+      {
+        ...machine,
+        asset: undefined,
+        category: 'EQUIPMENT_RENTAL',
+        vatAmount: 300_000,
+        vatEligible: true,
+        paidNow: { amount: 1_000_000, paidAt: '2026-12-10', method: 'BANK_TRANSFER' as never },
+      },
+      'u1',
+      ctx,
+    );
+    expect(assets).toHaveLength(0);
+    expect(out.costWhenPaid).toBe(true);
+    expect(expenses[0]).toMatchObject({
+      amount: 1_000_000,
+      category: 'EQUIPMENT_RENTAL',
+      classification: ExpenseClassification.OPERATING_EXPENSE,
+      inputVatAmount: 100_000,
+      inputVatEligible: true,
+    });
+  });
+
   it('lets an ordinary bill be paid in part, as a running cost', async () => {
     const { service, expenses } = setup();
     await service.create(
