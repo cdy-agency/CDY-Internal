@@ -17,6 +17,7 @@ import { BillsService } from './bills.service';
 import { CreateBillDto, PayBillDto } from './dto/create-bill.dto';
 import { UpdateBillDto } from './dto/update-bill.dto';
 import { BillFiltersDto } from './dto/bill-filters.dto';
+import { InstalmentPurchaseDto } from './dto/instalment-purchase.dto';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
 import { CurrentUser, JwtPayload } from '../auth/decorators/current-user.decorator';
 
@@ -42,6 +43,26 @@ export class BillsController {
     return {
       data,
       message: 'Bill created',
+      statusCode: HttpStatus.CREATED,
+    };
+  }
+
+  @Post('instalment-purchase')
+  @RequirePermission('finance.bills', 'write')
+  @ApiOperation({ summary: 'Record a purchase paid to the supplier in instalments' })
+  async createInstalmentPurchase(
+    @Body() dto: InstalmentPurchaseDto,
+    @CurrentUser() user: JwtPayload,
+    @Req() req: Request,
+  ) {
+    const data = await this.billsService.createInstalmentPurchase(
+      dto,
+      user.sub,
+      buildAuditContext(user, req),
+    );
+    return {
+      data,
+      message: 'Instalment purchase recorded',
       statusCode: HttpStatus.CREATED,
     };
   }
@@ -84,7 +105,7 @@ export class BillsController {
 
   @Post(':id/pay')
   @RequirePermission('finance.bills', 'write')
-  @ApiOperation({ summary: 'Mark bill as paid' })
+  @ApiOperation({ summary: 'Record a payment on a bill (all of it, or an instalment)' })
   async pay(
     @Param('id') id: string,
     @Body() dto: PayBillDto,

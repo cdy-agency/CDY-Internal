@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { LedgerAccountType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { openBillBalances } from '../bills/bill-balances';
 import { ACC, ALL_CASH_SUBTYPES, SUBTYPE } from './chart-of-accounts';
 import { Granularity, LedgerQueryService } from './ledger-query.service';
 import { MoneyFlowRow, MoneyFlowsService } from './money-flows.service';
@@ -91,6 +92,17 @@ export interface FinanceDashboard {
     overdueCount: number;
     overdueAmount: number;
     payables: number;
+    /** Supplier instalments (equipment etc. bought on credit). */
+    instalments: {
+      /** Still owed on purchases paid in instalments. */
+      owed: number;
+      /** Unpaid instalments due in the next 30 days. */
+      dueSoonCount: number;
+      dueSoonAmount: number;
+      /** Instalments whose due date has passed. */
+      overdueCount: number;
+      overdueAmount: number;
+    };
     loans: number;
     /** Every money account with activity, operating ones first. */
     accounts: DashboardAccount[];
@@ -358,6 +370,15 @@ export class DashboardService {
         balance: a.balance,
       }))
       .sort((x, y) => (x.kind === y.kind ? Number(x.unassigned) - Number(y.unassigned) || y.balance - x.balance : x.kind === 'operating' ? -1 : 1));
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    const in30 = new Date(today.getTime() + 31 * DAY);
+    const lines = (await openBillBalances(this.prisma)).flatMap((bill) =>
+      bill.due.filter((d) => d.instalmentNumber !== null).map((d) => ({ ...d, bill })),
+    );
+    const soon = lines.filter((l) => l.dueDate >= today && l.dueDate < in30);
+    const late = lines.filter((l) => l.dueDate < today);
+    const total = (xs: typeof lines) => r2(xs.reduce((s, l) => s + l.amount, 0));
     return {
       accounts,
       cashNow: r2(cashAndBank - reserve),
@@ -366,6 +387,13 @@ export class DashboardService {
       overdueCount: Number(overdue?.count ?? 0),
       overdueAmount: r2(Number(overdue?.amount ?? 0)),
       payables: sum((a) => a.subtype === SUBTYPE.PAYABLE),
+      instalments: {
+        owed: total(lines),
+        dueSoonCount: soon.length,
+        dueSoonAmount: total(soon),
+        overdueCount: late.length,
+        overdueAmount: total(late),
+      },
       loans: sum((a) => a.subtype === SUBTYPE.LOAN),
     };
   }
@@ -449,6 +477,18 @@ export class DashboardService {
         title: `${bal.overdueCount} invoice${bal.overdueCount === 1 ? ' is' : 's are'} over 30 days late (${fmt(bal.overdueAmount)}).`,
         text: 'Follow up with the client or write it off.',
         href: '/finance/invoices',
+      });
+    if (bal.instalments.overdueCount > 0)
+      out.push({
+        title: `${bal.instalments.overdueCount} supplier instalment${bal.instalments.overdueCount === 1 ? ' is' : 's are'} overdue (${fmt(bal.instalments.overdueAmount)}).`,
+        text: 'Pay them, or record the payment if it was already made.',
+        href: '/finance/bills',
+      });
+    if (bal.instalments.dueSoonCount > 0)
+      out.push({
+        title: `${bal.instalments.dueSoonCount} supplier instalment${bal.instalments.dueSoonCount === 1 ? '' : 's'} due in the next 30 days (${fmt(bal.instalments.dueSoonAmount)}).`,
+        text: 'Keep this much cash available.',
+        href: '/finance/bills',
       });
     if (cur.badDebts > 0)
       out.push({

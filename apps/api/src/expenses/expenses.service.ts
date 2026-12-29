@@ -6,6 +6,7 @@
   Logger,
 } from '@nestjs/common';
 import {
+  BillStatus,
   DepreciationMethod,
   ExpenseCategory,
   ExpenseClassification,
@@ -18,6 +19,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuditContext } from '../common/audit/audit.context';
 import { CreateExpenseDto } from './dto/create-expense.dto';
 import { UpdateExpenseDto } from './dto/update-expense.dto';
+import { ReclassifyExpenseDto } from './dto/reclassify-expense.dto';
 import { ExpenseFiltersDto } from './dto/expense-filters.dto';
 
 const EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -348,14 +350,125 @@ export class ExpensesService {
     return serialized;
   }
 
-  async softDelete(id: string): Promise<{ message: string }> {
-    await this.getOrThrow(id);
-    const now = new Date();
-    await this.prisma.$transaction([
-      this.prisma.expense.update({ where: { id }, data: { deletedAt: now } }),
-      // An asset bought through this expense leaves the register with it.
-      this.prisma.fixedAsset.updateMany({ where: { expenseId: id, deletedAt: null }, data: { deletedAt: now } }),
+  /**
+   * Move an expense into the asset register (equipment booked as a cost by
+   * mistake) or back to running costs. Not limited by the 24-hour edit window:
+   * only the classification changes, the amount, date and supplier do not.
+   */
+  async reclassify(id: string, dto: ReclassifyExpenseDto, auditCtx: AuditContext) {
+    const existing = await this.getOrThrow(id);
+    if (dto.classification === existing.classification) {
+      throw new BadRequestException(
+        dto.classification === ExpenseClassification.ASSET_PURCHASE
+          ? 'This expense is already in the asset register'
+          : 'This expense is already a running cost',
+      );
+    }
+    if (existing.isPayrollExpense || existing.payrollRunId) {
+      throw new BadRequestException('Salary expenses created by payroll cannot be moved to assets');
+    }
+    if (existing.isInternalTransfer) {
+      throw new BadRequestException('A transfer between company accounts cannot be moved to assets');
+    }
+    const billId = (existing as { billId?: string | null }).billId;
+    if (billId && (await this.prisma.fixedAsset.count({ where: { billId, deletedAt: null } }))) {
+      throw new BadRequestException(
+        'This is an instalment payment for equipment already in the asset register: it only pays down the debt',
+      );
+    }
+    if (
+      existing.createdBy === auditCtx.userId &&
+      auditCtx.userRoleKey === Role.FINANCE_MANAGER
+    ) {
+      throw new ForbiddenException(
+        'Finance managers cannot change their own expense records. Contact the Operations Manager.',
+      );
+    }
+
+    const toAsset = dto.classification === ExpenseClassification.ASSET_PURCHASE;
+    if (toAsset) {
+      if (existing.category === ExpenseCategory.LOAN) {
+        throw new BadRequestException('A loan repayment cannot be classified as an asset purchase');
+      }
+    } else {
+      const disposed = await this.prisma.fixedAsset.count({
+        where: { expenseId: id, deletedAt: null, status: { not: 'ACTIVE' } },
+      });
+      if (disposed > 0) {
+        throw new BadRequestException('This asset has been disposed of; it cannot be turned back into a cost');
+      }
+    }
+
+    const before = this.serialize(existing);
+    const vat = existing.inputVatEligible ? Number(existing.inputVatAmount) : 0;
+    const [expense] = await this.prisma.$transaction([
+      this.prisma.expense.update({ where: { id }, data: { classification: dto.classification } }),
+      toAsset
+        ? this.prisma.fixedAsset.create({
+            data: {
+              name: dto.assetName as string,
+              category: dto.assetCategory!,
+              purchaseValue: Number((Number(existing.amount) - vat).toFixed(2)),
+              purchaseDate: existing.date,
+              usefulLifeMonths: dto.usefulLifeMonths as number,
+              depreciationMethod: dto.depreciationMethod ?? DepreciationMethod.STRAIGHT_LINE,
+              salvageValue: dto.salvageValue ?? 0,
+              description: dto.assetDescription ?? existing.notes ?? null,
+              expenseId: id,
+              createdBy: auditCtx.userId,
+            },
+          })
+        : // Unlink as well as remove, so the expense can become an asset again later.
+          this.prisma.fixedAsset.updateMany({
+            where: { expenseId: id },
+            data: { deletedAt: new Date(), expenseId: null },
+          }),
     ]);
+
+    const serialized = this.serialize(expense);
+    this.auditService.log({
+      ...auditCtx,
+      action: toAsset ? 'expense.moved_to_assets' : 'expense.moved_to_costs',
+      entityType: 'Expense',
+      entityId: id,
+      previousValue: before,
+      newValue: { ...serialized, ...(toAsset && { assetName: dto.assetName, usefulLifeMonths: dto.usefulLifeMonths }) },
+    });
+    return serialized;
+  }
+
+  async softDelete(id: string): Promise<{ message: string }> {
+    const existing = await this.getOrThrow(id);
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.expense.update({ where: { id }, data: { deletedAt: now } });
+      // An asset bought through this expense leaves the register with it.
+      await tx.fixedAsset.updateMany({ where: { expenseId: id, deletedAt: null }, data: { deletedAt: now } });
+      // A payment on a supplier bill: the bill is owed again (in full or in part).
+      const billId = (existing as { billId?: string | null }).billId;
+      if (billId) {
+        const bill = await tx.bill.findFirst({ where: { id: billId, deletedAt: null } });
+        if (bill) {
+          const agg = await tx.expense.aggregate({
+            where: { billId, deletedAt: null },
+            _sum: { amount: true },
+          });
+          const paid = Number(agg._sum.amount ?? 0);
+          const status =
+            paid >= Number(bill.amount) - 0.005
+              ? BillStatus.PAID
+              : paid > 0
+                ? BillStatus.PARTIALLY_PAID
+                : BillStatus.UNPAID;
+          if (status !== bill.status) {
+            await tx.bill.update({
+              where: { id: billId },
+              data: { status, ...(status !== BillStatus.PAID && { paidAt: null }) },
+            });
+          }
+        }
+      }
+    });
     return { message: 'Expense deleted' };
   }
 
@@ -410,6 +523,18 @@ export class ExpensesService {
         })(),
       }),
       canEdit: !expense.isPayrollExpense && Date.now() - expense.createdAt.getTime() <= EDIT_WINDOW_MS,
+      // Moving between running costs and the asset register is allowed at any time.
+      canReclassify:
+        !expense.isPayrollExpense &&
+        !expense.payrollRunId &&
+        !(expense as { isInternalTransfer?: boolean }).isInternalTransfer &&
+        expense.category !== ExpenseCategory.LOAN &&
+        // A payment for equipment bought on instalments: the asset is on the bill.
+        !(
+          (expense as { billId?: string | null }).billId &&
+          (expense as { classification?: string }).classification === ExpenseClassification.ASSET_PURCHASE &&
+          !(expense as { asset?: { deletedAt: Date | null } | null }).asset
+        ),
     };
   }
 }

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { BillStatus, InvoiceStatus, RetainerStatus } from '@prisma/client';
+import { InvoiceStatus, RetainerStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { openBillBalances } from '../bills/bill-balances';
 import { computeVat } from '../common/vat.util';
 import { invoiceRemainingBalance } from '../common/invoice-balance.util';
 import { OPERATING_CASH_SUBTYPES, SUBTYPE } from './chart-of-accounts';
@@ -129,10 +130,18 @@ export class CashFlowForecastService {
     }
 
     // ── Outflows ────────────────────────────────────────────────
-    const bills = await this.prisma.bill.findMany({
-      where: { deletedAt: null, status: { in: [BillStatus.UNPAID, BillStatus.PARTIALLY_PAID] } },
-    });
-    for (const b of bills) add(b.dueDate, Number(b.amount), 'OUT', 'SUPPLIER', `Bill — ${b.vendorName}`);
+    // What is still owed, on each due date (one line per unpaid instalment).
+    for (const b of await openBillBalances(this.prisma)) {
+      for (const d of b.due) {
+        add(
+          d.dueDate,
+          d.amount,
+          'OUT',
+          'SUPPLIER',
+          d.instalmentNumber ? `Instalment ${d.instalmentNumber} — ${b.vendorName}` : `Bill — ${b.vendorName}`,
+        );
+      }
+    }
 
     if (unpaidSalaries > 0) add(today, unpaidSalaries, 'OUT', 'SALARIES', 'Processed payroll not yet paid');
     const payroll = await this.prisma.employee.aggregate({

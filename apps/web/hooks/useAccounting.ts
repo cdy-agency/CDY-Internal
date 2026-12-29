@@ -879,6 +879,13 @@ export interface FinanceDashboardData {
     overdueCount: number;
     overdueAmount: number;
     payables: number;
+    instalments?: {
+      owed: number;
+      dueSoonCount: number;
+      dueSoonAmount: number;
+      overdueCount: number;
+      overdueAmount: number;
+    };
     loans: number;
     accounts: {
       code: string;

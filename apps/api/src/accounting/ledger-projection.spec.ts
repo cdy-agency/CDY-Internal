@@ -326,6 +326,53 @@ describe('projectLedger', () => {
     expect(entries.find((e) => e.sourceKey === 'EXPENSE:e1')?.cashFlowClass).toBe('INVESTING');
   });
 
+  it('books a machine bought on instalments as an asset at full price, owed to the supplier, paid down by each instalment', () => {
+    const input = emptyInput(d('2026-06-30'));
+    // 3,000,000 machine received 10 Apr, recorded 12 Apr; 2 of 3 instalments paid.
+    input.bills.push({
+      id: 'b1', vendorName: 'Machine supplier', category: 'EQUIPMENT', amount: 3000000, vatAmount: 0, vatEligible: false,
+      status: 'PARTIALLY_PAID', paidAt: null, createdAt: d('2026-04-12'), billDate: d('2026-04-10'),
+      assetCategory: 'EQUIPMENT_MACHINERY' as never,
+    });
+    input.assets.push({
+      id: 'fa1', name: 'Printing machine', category: 'EQUIPMENT_MACHINERY' as never, purchaseValue: 3000000, salvageValue: 0,
+      purchaseDate: d('2026-04-10'), usefulLifeMonths: 30, depreciationMethod: 'STRAIGHT_LINE' as never,
+      expenseId: null, billId: 'b1', fundingAccountId: null, status: 'ACTIVE', disposedAt: null, disposalValue: null, disposalAccountId: null,
+    });
+    const pay = (id: string, date: string) => ({
+      ...baseExpense, id, vendorName: 'Machine supplier', category: 'SUPPLIER' as never, classification: 'ASSET_PURCHASE' as never,
+      amount: 1000000, billId: 'b1', accountId: 'bank1', notes: 'Bill payment: EQUIPMENT (instalment payment)', date: d(date),
+    });
+    input.expenses.push(pay('e1', '2026-04-10'), pay('e2', '2026-05-10'));
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(bal('1500')).toBe(3000000); // full price in the asset register
+    expect(bal(ACC.AP)).toBe(-1000000); // one instalment still owed
+    expect(bal('BANK:bank1')).toBe(-2000000);
+    expect(bal(ACC.OPENING_EQUITY)).toBe(0); // not registered as an owned-before asset
+    // Only depreciation hits profit: Apr–Jun = 3 months of 100,000.
+    expect(expenseTotal(entries)).toBe(300000);
+    expect(bal(ACC.DEPRECIATION)).toBe(300000);
+    const billEntry = entries.find((e) => e.sourceKey === 'BILL:b1');
+    expect(billEntry?.date).toEqual(d('2026-04-10'));
+    expect(billEntry?.lines.find((l) => l.accountCode === '1500')?.debit).toBe(3000000);
+    expect(entries.find((e) => e.sourceKey === 'EXPENSE:e2')?.cashFlowClass).toBe('INVESTING');
+    expect(entries.some((e) => e.sourceKey === 'FIXED_ASSET:fa1')).toBe(false);
+  });
+
+  it('settles only the unpaid rest of a paid bill whose linked payments do not cover it', () => {
+    const input = emptyInput();
+    input.bills.push({ id: 'b1', vendorName: 'Printer', category: 'OFFICE', amount: 100000, vatAmount: 0, vatEligible: false, status: 'PAID', paidAt: d('2026-05-20'), createdAt: d('2026-05-01') });
+    input.expenses.push({ ...baseExpense, id: 'e1', vendorName: 'Printer', category: 'SUPPLIER' as never, amount: 40000, billId: 'b1', accountId: 'bank1', date: d('2026-05-05') });
+    const entries = projectLedger(input);
+    expectBalanced(entries);
+    const bal = balances(entries);
+    expect(bal(ACC.AP)).toBe(0);
+    expect(bal('BANK:bank1')).toBe(-40000);
+    expect(bal(ACC.BANK_UNASSIGNED)).toBe(-60000);
+  });
+
   it('treats an unlinked "Bill payment:" expense as the payment of its bill (no double count)', () => {
     const input = emptyInput();
     const bill = (id: string, vendorName: string, category: string, amount: number, paidAt: string) => ({

@@ -29,7 +29,7 @@ export class BillAlertsJob {
 
       const dueSoonBills = await this.prisma.bill.findMany({
         where: {
-          status: BillStatus.UNPAID,
+          status: { in: [BillStatus.UNPAID, BillStatus.PARTIALLY_PAID] },
           dueDate: { gte: now, lte: in3Days },
           deletedAt: null,
         },
@@ -37,7 +37,7 @@ export class BillAlertsJob {
 
       const overdueBills = await this.prisma.bill.findMany({
         where: {
-          status: BillStatus.UNPAID,
+          status: { in: [BillStatus.UNPAID, BillStatus.PARTIALLY_PAID] },
           dueDate: { lt: now },
           deletedAt: null,
         },

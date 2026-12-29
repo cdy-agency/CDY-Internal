@@ -331,6 +331,8 @@ export class LedgerSyncService implements OnApplicationBootstrap {
           status: true,
           paidAt: true,
           createdAt: true,
+          billDate: true,
+          asset: { select: { category: true, deletedAt: true } },
         },
       }),
       tx.payrollRun.findMany({
@@ -411,12 +413,14 @@ export class LedgerSyncService implements OnApplicationBootstrap {
           usefulLifeMonths: true,
           depreciationMethod: true,
           expenseId: true,
+          billId: true,
           fundingAccountId: true,
           status: true,
           disposedAt: true,
           disposalValue: true,
           disposalAccountId: true,
           expense: { select: { deletedAt: true } },
+          bill: { select: { deletedAt: true } },
         },
       }),
       tx.companyAccount.findMany({
@@ -450,7 +454,10 @@ export class LedgerSyncService implements OnApplicationBootstrap {
         ...e,
         assetCategory: e.asset && !e.asset.deletedAt ? e.asset.category : null,
       })),
-      bills,
+      bills: bills.map(({ asset, ...b }) => ({
+        ...b,
+        assetCategory: asset && !asset.deletedAt ? asset.category : null,
+      })),
       payrollRuns,
       advances,
       // Nested relations are not soft-delete filtered — guard explicitly.
@@ -462,7 +469,11 @@ export class LedgerSyncService implements OnApplicationBootstrap {
         reserveName: t.reserveAccount.name,
       })),
       taxPayments,
-      assets: assets.filter((a) => !a.expenseId || (a.expense && !a.expense.deletedAt)),
+      assets: assets.filter(
+        (a) =>
+          (!a.expenseId || (a.expense && !a.expense.deletedAt)) &&
+          (!a.billId || (a.bill && !a.bill.deletedAt)),
+      ),
       companyAccounts: companyAccounts.filter((c) => !c.deletedAt),
       manualJournals,
       balanceSheetEntries,

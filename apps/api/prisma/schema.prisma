@@ -381,17 +381,41 @@ model Bill {
   vatEligible   Boolean    @default(false)
   supplierInvoiceNumber String?
   instalmentId  String?    @unique
+  /// Date the goods or service were received: the cost (or asset) and the
+  /// debt to the supplier start on this day. Null = the day it was recorded.
+  billDate      DateTime?
   createdBy     String
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
   deletedAt     DateTime?
 
   instalment PaymentPlanItem? @relation(fields: [instalmentId], references: [id])
+  /// Payment schedule when the supplier is paid in instalments.
+  schedule   BillInstalment[]
+  /// Set when the bill is for equipment bought on credit: the bill posts the
+  /// asset purchase and the debt; payments only reduce the debt.
+  asset      FixedAsset?
 
   @@index([status])
   @@index([dueDate])
   @@index([instalmentId])
   @@index([deletedAt])
+}
+
+/// One planned payment of a bill paid in instalments. Whether it is paid is
+/// worked out from the payments made on the bill, oldest instalment first.
+model BillInstalment {
+  id        String   @id @default(cuid())
+  billId    String
+  number    Int
+  amount    Decimal  @db.Decimal(12, 2)
+  dueDate   DateTime
+  createdAt DateTime @default(now())
+
+  bill Bill @relation(fields: [billId], references: [id], onDelete: Cascade)
+
+  @@unique([billId, number])
+  @@index([dueDate])
 }
 
 enum BillStatus {
@@ -2892,6 +2916,9 @@ model FixedAsset {
   /// Set when the asset was bought through an expense (the expense posts
   /// the purchase). Null = registered directly.
   expenseId          String?            @unique
+  /// Set when the asset was bought on credit through a supplier bill (paid
+  /// in instalments): the bill posts the purchase and the debt.
+  billId             String?            @unique
   /// For directly-registered assets: company account that paid. Null =
   /// asset already owned before the system (Opening Balance Equity).
   fundingAccountId   String?
@@ -2905,6 +2932,7 @@ model FixedAsset {
   deletedAt          DateTime?
 
   expense Expense? @relation(fields: [expenseId], references: [id])
+  bill    Bill?    @relation(fields: [billId], references: [id])
 
   @@index([category])
   @@index([status])

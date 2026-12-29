@@ -60,6 +60,8 @@ function setup() {
       ]),
     },
     journalEntry: { findFirst: jest.fn() },
+    bill: { findMany: jest.fn().mockResolvedValue([]) },
+    expense: { groupBy: jest.fn().mockResolvedValue([]) },
     $queryRaw: jest.fn().mockResolvedValue([]),
   } as unknown as PrismaService;
   const ledger = new LedgerQueryService(prisma, {} as LedgerSyncService);
@@ -77,7 +79,7 @@ function setup() {
       rows: allFlows.filter((f) => f.date.slice(0, 10) >= from && f.date.slice(0, 10) <= to),
     })),
   } as unknown as MoneyFlowsService;
-  return { service: new DashboardService(prisma, ledger, moneyFlows), periodRows, ledger };
+  return { service: new DashboardService(prisma, ledger, moneyFlows), periodRows, ledger, prisma };
 }
 
 describe('DashboardService', () => {
@@ -156,6 +158,45 @@ describe('DashboardService', () => {
       ['RSV:cdy-reserve', 'reserve', false, 0],
     ]);
     expect(d.balances.cashNow).toBe(-622_300);
+  });
+
+  it('counts supplier instalments due soon and overdue', async () => {
+    const { service, prisma } = setup();
+    const inst = (number: number, dueDate: string) => ({
+      id: `i${number}`,
+      number,
+      amount: 1_000_000,
+      dueDate: new Date(`${dueDate}T00:00:00Z`),
+    });
+    (prisma.bill.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'machine',
+        vendorName: 'Machine supplier',
+        category: 'EQUIPMENT',
+        currency: 'RWF',
+        amount: 3_000_000,
+        dueDate: new Date('2026-12-20T00:00:00Z'),
+        createdAt: new Date('2026-12-01T00:00:00Z'),
+        schedule: [inst(1, '2026-12-01'), inst(2, '2026-12-20'), inst(3, '2027-01-10')],
+      },
+    ]);
+    (prisma.expense.groupBy as jest.Mock).mockResolvedValue([
+      { billId: 'machine', _sum: { amount: 1_000_000 } },
+    ]);
+    const d = await service.get('this_month', NOW);
+    expect(d.balances.instalments).toEqual({
+      owed: 2_000_000,
+      dueSoonCount: 1,
+      dueSoonAmount: 1_000_000,
+      overdueCount: 1,
+      overdueAmount: 1_000_000,
+    });
+    expect(d.alerts.map((a) => a.title)).toEqual(
+      expect.arrayContaining([
+        '1 supplier instalment is overdue (RWF 1,000,000).',
+        '1 supplier instalment due in the next 30 days (RWF 1,000,000).',
+      ]),
+    );
   });
 
   it('this quarter compares Q4 with Q3', async () => {

@@ -156,6 +156,10 @@ export interface ProjectionInput {
     status: string;
     paidAt: Date | null;
     createdAt: Date;
+    /** Day the goods were received; the cost and the debt start here. */
+    billDate?: Date | null;
+    /** Set when the bill buys a fixed asset on credit (instalment purchase). */
+    assetCategory?: AssetCategory | null;
   }>;
   payrollRuns: Array<{
     id: string;
@@ -224,6 +228,8 @@ export interface ProjectionInput {
     usefulLifeMonths: number;
     depreciationMethod: DepreciationMethod;
     expenseId: string | null;
+    /** Bought on credit through this bill: the bill posts the purchase. */
+    billId?: string | null;
     fundingAccountId: string | null;
     status: string;
     disposedAt: Date | null;
@@ -630,21 +636,29 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
   const linkedBillId = (e: (typeof input.expenses)[number]): string | undefined =>
     e.billId && billIds.has(e.billId) ? e.billId : inferredBill.get(e.id);
   const billAssetAccount = new Map<string, string>();
+  // Equipment bought on credit (instalments): the bill itself is the asset.
+  for (const b of input.bills) {
+    if (b.assetCategory) billAssetAccount.set(b.id, FIXED_ASSET_ACCOUNT[b.assetCategory]);
+  }
   for (const e of input.expenses) {
     const bid = linkedBillId(e);
-    if (bid && e.classification === ExpenseClassification.ASSET_PURCHASE) {
+    if (bid && !billAssetAccount.has(bid) && e.classification === ExpenseClassification.ASSET_PURCHASE) {
       billAssetAccount.set(bid, FIXED_ASSET_ACCOUNT[e.assetCategory ?? AssetCategory.OTHER]);
     }
   }
-  const billsSettledByExpense = new Set(
-    input.expenses.map(linkedBillId).filter((id): id is string => !!id),
-  );
+  // What the linked payment expenses have already paid on each bill.
+  const paidByExpense = new Map<string, number>();
+  for (const e of input.expenses) {
+    if (e.isInternalTransfer || e.isPayrollExpense) continue;
+    const id = linkedBillId(e);
+    if (id) paidByExpense.set(id, (paidByExpense.get(id) ?? 0) + num(e.amount));
+  }
   for (const b of input.bills) {
     // Tax remittances also create a PAID bill for the bills list; the ledger
     // posts them once, from the TaxPayment record (Dr VAT payable / Cr cash).
     if (b.category === 'TAX_REMITTANCE') continue;
     const amount = num(b.amount);
-    const kind = billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`);
+    const kind = b.assetCategory ? 'COST' : billKind(b.category, `${b.vendorName} ${b.notes ?? ''}`);
     const vat = kind === 'COST' && b.vatEligible ? Math.min(num(b.vatAmount), amount) : 0;
     const assetAccount = kind === 'COST' ? billAssetAccount.get(b.id) : undefined;
     const debitAccount = assetAccount
@@ -661,7 +675,7 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
       sourceType: 'BILL',
       sourceId: b.id,
       sourceKey: `BILL:${b.id}`,
-      date: b.createdAt,
+      date: b.billDate ?? b.createdAt,
       description:
         assetAccount
           ? `Asset purchase (bill) — ${b.vendorName}`
@@ -677,9 +691,11 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
         cr(ACC.AP, amount),
       ],
     });
-    // Paid bill with no linked payment expense (e.g. auto-expense failed):
-    // settle the payable from the bill itself so AP never stays open.
-    if (b.status === 'PAID' && b.paidAt && !billsSettledByExpense.has(b.id)) {
+    // Paid bill whose linked payment expenses do not cover it (e.g. the
+    // auto-expense failed): settle the rest of the payable from the bill
+    // itself so AP never stays open.
+    const unsettled = r2(amount - (paidByExpense.get(b.id) ?? 0));
+    if (b.status === 'PAID' && b.paidAt && unsettled > 0.005) {
       push({
         sourceType: 'BILL_PAYMENT',
         sourceId: b.id,
@@ -688,7 +704,7 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
         description: `Bill paid — ${b.vendorName}`,
         cashFlowClass: payClass.cashFlowClass,
         cashFlowLabel: payClass.cashFlowLabel,
-        lines: [dr(ACC.AP, amount), cr(ACC.BANK_UNASSIGNED, amount)],
+        lines: [dr(ACC.AP, unsettled), cr(ACC.BANK_UNASSIGNED, unsettled)],
       });
     }
   }
@@ -922,7 +938,8 @@ export function projectLedger(input: ProjectionInput): DesiredEntry[] {
     const cost = num(a.purchaseValue);
     const assetAcc = FIXED_ASSET_ACCOUNT[a.category];
     const accDep = ACCUM_DEPRECIATION_ACCOUNT[a.category];
-    if (!a.expenseId) {
+    // Bought through an expense or a supplier bill: that record posts the purchase.
+    if (!a.expenseId && !a.billId) {
       const funded = a.fundingAccountId && ca.has(a.fundingAccountId);
       push({
         sourceType: 'FIXED_ASSET',

@@ -1,5 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { BillStatus, InvoiceStatus } from '@prisma/client';
+import { InvoiceStatus } from '@prisma/client';
 import {
   addWeeks,
   endOfWeek,
@@ -8,6 +8,7 @@ import {
   startOfWeek,
 } from 'date-fns';
 import { PrismaService } from '../prisma/prisma.service';
+import { openBillBalances } from '../bills/bill-balances';
 import { CashFlowFiltersDto } from './dto/cash-flow-filters.dto';
 import { CreateCashFlowAdjustmentDto } from './dto/create-cash-flow-adjustment.dto';
 import { invoiceRemainingBalance } from '../common/invoice-balance.util';
@@ -88,20 +89,19 @@ export class CashFlowService {
       })
       .filter((item) => item.amount > 0.001);
 
-    const unpaidBills = await this.prisma.bill.findMany({
-      where: {
-        status: { in: [BillStatus.UNPAID, BillStatus.PARTIALLY_PAID] },
-        deletedAt: null,
-      },
-    });
+    const unpaidBills = await openBillBalances(this.prisma);
 
-    const billOutflows: CashFlowLineItem[] = unpaidBills.map((bill) => ({
-      date: bill.dueDate,
-      amount: Number(bill.amount),
-      label: `Bill — ${bill.vendorName}`,
-      type: 'BILL' as const,
-      billId: bill.id,
-    }));
+    const billOutflows: CashFlowLineItem[] = unpaidBills.flatMap((bill) =>
+      bill.due.map((d) => ({
+        date: d.dueDate,
+        amount: d.amount,
+        label: d.instalmentNumber
+          ? `Instalment ${d.instalmentNumber} — ${bill.vendorName}`
+          : `Bill — ${bill.vendorName}`,
+        type: 'BILL' as const,
+        billId: bill.id,
+      })),
+    );
 
     const adjustments = await this.prisma.cashFlowAdjustment.findMany({
       where: {

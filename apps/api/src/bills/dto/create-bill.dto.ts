@@ -54,6 +54,12 @@ export class PayBillDto {
   @IsDateString()
   paidAt!: string;
 
+  /** Amount paid now. Leave out to pay the whole balance. */
+  @IsNumber()
+  @Min(0.01)
+  @IsOptional()
+  amount?: number;
+
   /** Company account the bill was paid from. */
   @IsString()
   @IsOptional()

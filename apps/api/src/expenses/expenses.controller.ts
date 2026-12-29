@@ -20,6 +20,7 @@ import { memoryStorage } from 'multer';
 import { ExpensesService } from './expenses.service';
 import { CreateExpenseDto } from './dto/create-expense.dto';
 import { UpdateExpenseDto } from './dto/update-expense.dto';
+import { ReclassifyExpenseDto } from './dto/reclassify-expense.dto';
 import { ExpenseFiltersDto } from './dto/expense-filters.dto';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
 import { CurrentUser, JwtPayload } from '../auth/decorators/current-user.decorator';
@@ -97,6 +98,24 @@ export class ExpensesController {
     return {
       data,
       message: 'Expense updated',
+      statusCode: HttpStatus.OK,
+    };
+  }
+
+  @Patch(':id/classification')
+  @RequirePermission('finance.expenses', 'write')
+  @ApiOperation({ summary: 'Move an expense to the asset register or back to running costs (any time)' })
+  async reclassify(
+    @Param('id') id: string,
+    @Body() dto: ReclassifyExpenseDto,
+    @CurrentUser() user: JwtPayload,
+    @Req() req: Request,
+  ) {
+    const data = await this.expensesService.reclassify(id, dto, buildAuditContext(user, req));
+    return {
+      data,
+      message:
+        dto.classification === 'ASSET_PURCHASE' ? 'Expense moved to the asset register' : 'Expense moved back to running costs',
       statusCode: HttpStatus.OK,
     };
   }

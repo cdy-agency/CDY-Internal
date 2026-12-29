@@ -9,6 +9,7 @@ import {
 } from '@prisma/client';
 import { addDays } from 'date-fns';
 import { PrismaService } from '../prisma/prisma.service';
+import { openBillBalances } from '../bills/bill-balances';
 import { CashFlowService } from '../reports/cash-flow.service';
 import { VenturesService } from '../ventures/ventures.service';
 import { FinanceSummaryDto } from './dto/finance-summary.dto';
@@ -311,16 +312,23 @@ export class FinanceService {
           _sum: { amount: true },
           where: { deletedAt: null, isInternalTransfer: false, date: { gte: laterOf(currentMonthStart, cutoff), lte: currentMonthEnd } },
         }),
-        this.prisma.bill.findMany({
-          where: {
-            deletedAt: null,
-            status: 'UNPAID',
-            dueDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) },
-          },
-          orderBy: { dueDate: 'asc' },
-          take: 10,
-          select: { id: true, vendorName: true, amount: true, currency: true, dueDate: true },
-        }),
+        // Bills (and instalments) still owed, due in the next 7 days.
+        openBillBalances(this.prisma).then((open) =>
+          open
+            .flatMap((b) =>
+              b.due
+                .filter((d) => d.dueDate >= now && d.dueDate <= new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000))
+                .map((d) => ({
+                  id: b.id,
+                  vendorName: d.instalmentNumber ? `${b.vendorName} (instalment ${d.instalmentNumber})` : b.vendorName,
+                  amount: d.amount,
+                  currency: b.currency,
+                  dueDate: d.dueDate,
+                })),
+            )
+            .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime())
+            .slice(0, 10),
+        ),
         ...Array.from({ length: 6 }, (_, i) => {
           const s = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1);
           const e = new Date(now.getFullYear(), now.getMonth() - 5 + i + 1, 0, 23, 59, 59, 999);
@@ -463,30 +471,26 @@ export class FinanceService {
     return this.toNumber(result._sum.calculatedAmount);
   }
 
+  /** What is still owed on unpaid and part-paid bills. */
   private async sumBillsPending(asOf?: Date): Promise<number> {
-    const result = await this.prisma.bill.aggregate({
-      _sum: { amount: true },
-      where: {
-        deletedAt: null,
-        status: 'UNPAID',
-        ...(asOf ? { createdAt: { lte: asOf } } : {}),
-      },
+    const open = await openBillBalances(this.prisma, {
+      where: asOf ? { createdAt: { lte: asOf } } : {},
+      paidAsOf: asOf,
     });
-    return this.toNumber(result._sum.amount);
+    return open.reduce((s, b) => s + b.balance, 0);
   }
 
+  /** The part of what is owed whose due date (or instalment date) has passed. */
   private async sumBillsOverdue(asOf?: Date): Promise<number> {
     const referenceDate = asOf ?? new Date();
-    const result = await this.prisma.bill.aggregate({
-      _sum: { amount: true },
-      where: {
-        deletedAt: null,
-        status: 'UNPAID',
-        dueDate: { lt: referenceDate },
-        ...(asOf ? { createdAt: { lte: asOf } } : {}),
-      },
+    const open = await openBillBalances(this.prisma, {
+      where: asOf ? { createdAt: { lte: asOf } } : {},
+      paidAsOf: asOf,
     });
-    return this.toNumber(result._sum.amount);
+    return open.reduce(
+      (s, b) => s + b.due.filter((d) => d.dueDate < referenceDate).reduce((t, d) => t + d.amount, 0),
+      0,
+    );
   }
 
   private async countInvoicesByStatus(

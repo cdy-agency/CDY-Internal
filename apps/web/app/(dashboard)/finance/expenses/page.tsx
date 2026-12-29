@@ -2,13 +2,14 @@
 
 import { useState } from 'react';
 import { format } from 'date-fns';
-import { Receipt, Plus, Paperclip, Pencil, Trash2 } from 'lucide-react';
+import { Receipt, Plus, Paperclip, Pencil, Trash2, PackagePlus, Undo2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import api from '@/lib/api';
 import { useExpenses } from '@/hooks/useExpenses';
 import { useVentureLookup } from '@/hooks/useVentures';
 import { ExpenseDrawer } from '@/components/finance/expenses/ExpenseDrawer';
+import { MoveToAssetsDialog } from '@/components/finance/expenses/MoveToAssetsDialog';
 import {
   ExpenseCategoryBadge,
   ExpenseClassificationBadge,
@@ -28,6 +29,7 @@ export default function ExpensesPage(): JSX.Element {
   const [filters, setFilters] = useState<ExpenseFilters>({ page: 1, limit: 25 });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editExpense, setEditExpense] = useState<ExpenseRecord | null>(null);
+  const [moving, setMoving] = useState<{ expense: ExpenseRecord; direction: 'to_asset' | 'to_cost' } | null>(null);
 
   const { data, isLoading, isError } = useExpenses(filters);
   const { data: ventures } = useVentureLookup();
@@ -261,11 +263,29 @@ export default function ExpensesPage(): JSX.Element {
                               <Button
                                 variant="ghost"
                                 size="sm"
+                                aria-label="Edit expense"
                                 onClick={() => openEdit(expense)}
                               >
                                 <Pencil className="h-4 w-4" />
                               </Button>
                             )}
+                            {(() => {
+                              const x = expense as ExpenseRecord & { classification?: string | null; canReclassify?: boolean };
+                              if (!x.canReclassify) return null;
+                              const isAsset = x.classification === 'ASSET_PURCHASE';
+                              return (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  title={isAsset ? 'Move back to running costs' : 'Move to assets (bought equipment recorded as a cost)'}
+                                  aria-label={isAsset ? 'Move back to running costs' : 'Move to assets'}
+                                  onClick={() => setMoving({ expense, direction: isAsset ? 'to_cost' : 'to_asset' })}
+                                >
+                                  {isAsset ? <Undo2 className="h-4 w-4" /> : <PackagePlus className="h-4 w-4" />}
+                                  <span className="hidden text-xs xl:inline">{isAsset ? 'To costs' : 'To assets'}</span>
+                                </Button>
+                              );
+                            })()}
                             <Button
                               variant="ghost"
                               size="sm"
@@ -314,6 +334,11 @@ export default function ExpensesPage(): JSX.Element {
         </>
       )}
 
+      <MoveToAssetsDialog
+        expense={moving?.expense ?? null}
+        direction={moving?.direction ?? 'to_asset'}
+        onClose={() => setMoving(null)}
+      />
       <ExpenseDrawer
         open={drawerOpen}
         onClose={() => {

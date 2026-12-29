@@ -6,11 +6,11 @@
 import {
   BalanceSheetEntry,
   BalanceSheetType,
-  BillStatus,
   InvoiceStatus,
 } from '@prisma/client';
 import { startOfDay } from 'date-fns';
 import { PrismaService } from '../prisma/prisma.service';
+import { openBillBalances } from '../bills/bill-balances';
 import {
   CreateBalanceSheetEntryDto,
   UpdateBalanceSheetEntryDto,
@@ -81,15 +81,11 @@ export class BalanceSheetService {
       0,
     );
 
-    const apResult = await this.prisma.bill.aggregate({
-      where: {
-        status: { in: [BillStatus.UNPAID, BillStatus.PARTIALLY_PAID] },
-        createdAt: { lte: endOfDay },
-        deletedAt: null,
-      },
-      _sum: { amount: true },
+    const openBills = await openBillBalances(this.prisma, {
+      where: { createdAt: { lte: endOfDay } },
+      paidAsOf: endOfDay,
     });
-    const accountsPayable = Number(apResult._sum.amount ?? 0);
+    const accountsPayable = openBills.reduce((s, b) => s + b.balance, 0);
 
     const manualLiabilities = await this.prisma.balanceSheetEntry.findMany({
       where: {

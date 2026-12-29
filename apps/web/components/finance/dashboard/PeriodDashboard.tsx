@@ -339,8 +339,13 @@ function BalanceCards({ d }: { d: FinanceDashboardData }): JSX.Element {
         <Card
           label="We owe suppliers"
           value={money(b.payables)}
-          sub="Unpaid bills"
-          explain="Supplier bills we have received but not yet paid."
+          sub={b.instalments && b.instalments.owed > 0 ? undefined : 'Unpaid bills'}
+          extra={
+            b.instalments && b.instalments.owed > 0
+              ? `${money(b.instalments.owed)} on instalments${b.instalments.dueSoonCount > 0 ? ` · ${money(b.instalments.dueSoonAmount)} due in 30 days` : ''}`
+              : undefined
+          }
+          explain="Supplier bills we have received but not yet paid, incl. what is left on purchases paid in instalments."
         />
         <Card
           label="Loans to repay"

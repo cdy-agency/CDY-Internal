@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import type { ApiResponse, BillRecord } from '@cdy/shared';
 import { FINANCE_CATEGORIES } from '@/components/finance/expenses/ExpenseCategoryBadge';
 import type { AxiosError } from 'axios';
+import { asBill } from './billInstalments';
 
 /** VAT fields the API returns on a bill (not yet in @cdy/shared). */
 interface BillVatFields {
@@ -41,6 +42,8 @@ export function BillDrawer({
   const [loading, setLoading] = useState(false);
 
   const isEdit = Boolean(bill);
+  // Price and due dates of an instalment purchase come from its schedule.
+  const locked = Boolean(bill && asBill(bill).isInstalmentPurchase);
 
   const [vendorName, setVendorName] = useState('');
   const [category, setCategory] = useState('');
@@ -93,9 +96,8 @@ export function BillDrawer({
     const payload = {
       vendorName,
       category,
-      amount: amountNum,
+      ...(!locked && { amount: amountNum, dueDate }),
       currency,
-      dueDate,
       notes: notes || undefined,
       vatAmount: vatNum,
       vatEligible: vatNum > 0 && vatEligible,
@@ -192,8 +194,10 @@ export function BillDrawer({
                   min="0.01"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
+                  disabled={locked}
                   required
                 />
+                {locked && <p className="text-xs text-cdy-muted">Paid in instalments: the price cannot be changed.</p>}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="currency">Currency</Label>
@@ -220,6 +224,7 @@ export function BillDrawer({
                 value={dueDate}
                 min={isEdit ? undefined : todayString()}
                 onChange={(e) => setDueDate(e.target.value)}
+                disabled={locked}
                 required
               />
             </div>
