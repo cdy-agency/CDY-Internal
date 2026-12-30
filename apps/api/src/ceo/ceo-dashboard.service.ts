@@ -334,7 +334,8 @@ export class CeoDashboardService {
         by: ['paymentMethod'],
         where: {
           date: { gte: laterOf(monthStart, cutoff), lte: monthEnd },
-          deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
+          // Cash view: every expense paid out, running cost or equipment.
+          deletedAt: null, isInternalTransfer: false,
           paymentMethod: { not: null },
         },
         _sum: { amount: true },
@@ -356,7 +357,9 @@ export class CeoDashboardService {
         _sum: { amount: true },
       }),
       this.prisma.expense.aggregate({
-        where: { deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE', date: { gte: cutoff ?? undefined } },
+        // Cash view: equipment bought is money out too, so moving an
+        // expense to/from assets never changes the overall balance.
+        where: { deletedAt: null, isInternalTransfer: false, date: { gte: cutoff ?? undefined } },
         _sum: { amount: true },
       }),
     ]);

@@ -69,9 +69,12 @@ export class FinanceSummaryDto implements FinanceSummaryMetrics {
   directIncomeMTD?: number;
   totalIncome?: number;
   difference?: number;
+  /** Equipment bought this month (asset purchases) — included in difference. */
+  assetPurchasesMTD?: number;
   // Date-range filtered totals (returned when dateFrom/dateTo params supplied)
   rangeIncome?: number;
   rangeExpenses?: number;
+  rangeAssetPurchases?: number;
   rangeBalance?: number;
   recentDueBills?: Array<{
     id: string;

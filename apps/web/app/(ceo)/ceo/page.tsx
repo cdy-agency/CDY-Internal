@@ -191,6 +191,9 @@ export default function CeoDashboardPage() {
   const displayIncome = hasDateRange ? (financeRange?.rangeIncome ?? 0) : (financeRange?.totalIncome ?? 0);
   const displayExpenses = hasDateRange ? (financeRange?.rangeExpenses ?? 0) : (financeRange?.totalExpenses ?? 0);
   const displayBalance = hasDateRange ? (financeRange?.rangeBalance ?? 0) : (financeRange?.difference ?? 0);
+  const displayAssetPurchases = hasDateRange
+    ? (financeRange?.rangeAssetPurchases ?? 0)
+    : (financeRange?.assetPurchasesMTD ?? 0);
   const ceoRangePeriodLabel = hasDateRange ? 'Selected period' : 'MTD';
 
   const overallBalance = summary?.finance.overallBalance.net ?? 0;
@@ -404,7 +407,10 @@ export default function CeoDashboardPage() {
             <p className={`mt-2 text-2xl font-bold ${displayBalance >= 0 ? 'text-cdy-white' : 'text-orange-400'}`}>
               {rangeLoading ? '—' : formatCurrency(displayBalance)}
             </p>
-            <p className="mt-1 text-xs text-cdy-muted">Income − Expenses</p>
+            <p className="mt-1 text-xs text-cdy-muted">
+              Income − Expenses
+              {displayAssetPurchases > 0 ? ` − Equipment bought (${formatCurrency(displayAssetPurchases)})` : ''}
+            </p>
           </SectionCard>
         </div>
 
@@ -421,7 +427,7 @@ export default function CeoDashboardPage() {
             {isLoading ? '—' : formatCurrency(overallBalance)}
           </p>
           <p className="mt-1 text-xs text-cdy-muted">
-            All-time income − expenses (payments + direct income − expenses)
+            All-time money in − money out (payments + direct income − expenses, equipment bought included)
           </p>
         </SectionCard>
 

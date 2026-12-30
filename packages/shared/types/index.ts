@@ -318,6 +318,9 @@ export interface FinanceSummary {
   rangeIncome?: number;
   rangeExpenses?: number;
   rangeBalance?: number;
+  /** Equipment bought (asset purchases) — counted in difference / rangeBalance. */
+  assetPurchasesMTD?: number;
+  rangeAssetPurchases?: number;
   recentDueBills?: Array<{
     id: string;
     vendorName: string;

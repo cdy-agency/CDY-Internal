@@ -346,7 +346,11 @@ export class FinanceService {
 
     const directIncomeMTD = this.toNumber(directIncomeMTDAgg._sum.amount);
     const totalIncome = currentCollected + directIncomeMTD;
-    const difference = totalIncome - currentExpenses;
+    // "Balance" is cash: equipment bought (asset purchases) is money out too,
+    // even though it is not a running cost. Moving an expense between running
+    // cost and asset must never change this figure.
+    const assetPurchasesMTD = await this.sumAssetPurchases(currentMonthStart, currentMonthEnd, cutoff);
+    const difference = totalIncome - currentExpenses - assetPurchasesMTD;
 
     const recentDueBills = recentDueBillsList.map((b) => ({
       id: b.id,
@@ -370,20 +374,23 @@ export class FinanceService {
     let rangeIncome: number | undefined;
     let rangeExpenses: number | undefined;
     let rangeBalance: number | undefined;
+    let rangeAssetPurchases: number | undefined;
 
     if (rangeStart && rangeEnd) {
-      const [rangePayments, rangeDirectIncomeAgg, rangeExp] = await Promise.all([
+      const [rangePayments, rangeDirectIncomeAgg, rangeExp, rangeAssets] = await Promise.all([
         this.sumPayments(rangeStart, rangeEnd),
         this.prisma.directIncome.aggregate({
           _sum: { amount: true },
           where: { deletedAt: null, isInternalTransfer: false, date: { gte: rangeStart, lte: rangeEnd } },
         }),
         this.sumExpenses(rangeStart, rangeEnd),
+        this.sumAssetPurchases(rangeStart, rangeEnd),
       ]);
       const rangeDirectInc = this.toNumber(rangeDirectIncomeAgg._sum.amount);
       rangeIncome = Number((rangePayments + rangeDirectInc).toFixed(2));
       rangeExpenses = Number(rangeExp.toFixed(2));
-      rangeBalance = Number((rangeIncome - rangeExpenses).toFixed(2));
+      rangeAssetPurchases = Number(rangeAssets.toFixed(2));
+      rangeBalance = Number((rangeIncome - rangeExpenses - rangeAssetPurchases).toFixed(2));
     }
 
     this.logger.debug('Finance summary computed');
@@ -430,8 +437,10 @@ export class FinanceService {
       directIncomeMTD,
       totalIncome,
       difference,
+      assetPurchasesMTD,
       rangeIncome,
       rangeExpenses,
+      rangeAssetPurchases,
       rangeBalance,
       recentDueBills,
       monthlyComparison,
@@ -529,6 +538,18 @@ export class FinanceService {
       _sum: { amount: true },
       where: {
         deletedAt: null, isInternalTransfer: false, classification: 'OPERATING_EXPENSE',
+        date: { gte: laterOf(start, cutoff), lte: end },
+      },
+    });
+    return this.toNumber(result._sum.amount);
+  }
+
+  /** Equipment bought (ASSET_PURCHASE expenses): cash out, but not a running cost. */
+  private async sumAssetPurchases(start: Date, end: Date, cutoff?: Date | null): Promise<number> {
+    const result = await this.prisma.expense.aggregate({
+      _sum: { amount: true },
+      where: {
+        deletedAt: null, isInternalTransfer: false, classification: 'ASSET_PURCHASE',
         date: { gte: laterOf(start, cutoff), lte: end },
       },
     });

@@ -83,6 +83,7 @@ export default function FinanceDashboard(): JSX.Element {
   const displayIncome = hasDateRange ? (data?.rangeIncome ?? 0) : (data?.totalIncome ?? 0);
   const displayExpenses = hasDateRange ? (data?.rangeExpenses ?? 0) : (data?.totalExpenses ?? 0);
   const displayBalance = hasDateRange ? (data?.rangeBalance ?? 0) : (data?.difference ?? 0);
+  const displayAssetPurchases = hasDateRange ? (data?.rangeAssetPurchases ?? 0) : (data?.assetPurchasesMTD ?? 0);
   const periodLabel = hasDateRange ? 'Selected period' : 'MTD';
 
   const collectionRate = data?.collectionRate ?? 0;
@@ -265,7 +266,10 @@ export default function FinanceDashboard(): JSX.Element {
           <p className={`mt-2 text-2xl font-bold ${displayBalance >= 0 ? 'text-cdy-white' : 'text-orange-400'}`}>
             {isLoading ? '—' : formatCurrency(displayBalance)}
           </p>
-          <p className="mt-1 text-xs text-cdy-muted">Cash in − Expenses</p>
+          <p className="mt-1 text-xs text-cdy-muted">
+            Cash in − Expenses
+            {displayAssetPurchases > 0 ? ` − Equipment bought (${formatCurrency(displayAssetPurchases)})` : ''}
+          </p>
         </SectionCard>
       </div>
 
